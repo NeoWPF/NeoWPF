@@ -1,4 +1,4 @@
-#include <NeoWPF/Core/Application/EntryRunner.h>
+#include <NeoWPF/Core/Application/Startup/EntryRunner.h>
 
 #include <NeoWPF/Feedback/Result.h>
 #include <NeoWPF/Platform/PlatformUtils.h>

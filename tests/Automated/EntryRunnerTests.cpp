@@ -2,9 +2,9 @@
 
 #include <NeoWPF/Core/Application/Application.h>
 #include <NeoWPF/Core/Application/ApplicationInternal.h>
-#include <NeoWPF/Core/Application/Entry.h>
-#include <NeoWPF/Core/Application/EntryRunner.h>
-#include <NeoWPF/Core/Application/LaunchContext.h>
+#include <NeoWPF/Core/Application/Startup/Entry.h>
+#include <NeoWPF/Core/Application/Startup/EntryRunner.h>
+#include <NeoWPF/Core/Application/Startup/LaunchContext.h>
 #include <NeoWPF/Input/InputManager.h>
 #include <NeoWPF/UI/Controls/Window.h>
 #include <NeoWPF/UI/Core/Element/UIElement.h>

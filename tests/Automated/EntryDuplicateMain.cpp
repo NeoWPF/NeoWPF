@@ -1,4 +1,4 @@
-#include <NeoWPF/Core/Application/Entry.h>
+#include <NeoWPF/Core/Application/Startup/Entry.h>
 
 int NeoWPF::Core::Entry(const NeoWPF::Core::LaunchContext&)
 {
