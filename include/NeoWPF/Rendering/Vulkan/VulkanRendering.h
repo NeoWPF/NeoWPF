@@ -89,11 +89,14 @@ private:
         bool frameActive = false;
         bool hasPresentedFrame = false;
         bool transparent = false;
+        std::shared_ptr<void> nativeWindowLifetimeToken;
     };
 
     bool InitializeDeviceForSurface(VkSurfaceKHR surface);
-    WindowContext* FindWindowContext(void* nativeWindowHandle) noexcept;
-    const WindowContext* FindWindowContext(void* nativeWindowHandle) const noexcept;
+    WindowContext* FindWindowContext(
+        const NeoWPF::Rendering::RenderSurfaceKey& key) noexcept;
+    const WindowContext* FindWindowContext(
+        const NeoWPF::Rendering::RenderSurfaceKey& key) const noexcept;
     WindowContext* FirstWindowContext() noexcept;
     const WindowContext* FirstWindowContext() const noexcept;
     void DestroySwapchainResources(WindowContext&) noexcept;
@@ -154,7 +157,9 @@ private:
     std::uint32_t m_nextTextureId = 1;
     std::uint32_t m_gradientTextureId = 0;
     std::uint64_t m_gradientTextureHash = 0;
-    std::unordered_map<void*, std::shared_ptr<WindowContext>> m_windowContexts;
+    std::unordered_map<NeoWPF::Rendering::RenderSurfaceKey,
+                       std::shared_ptr<WindowContext>,
+                       NeoWPF::Rendering::RenderSurfaceKeyHash> m_windowContexts;
     mutable std::mutex m_windowContextsMutex;
     bool m_initialized = false;
 };

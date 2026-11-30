@@ -32,6 +32,13 @@ AnimationHandle BeginValueAnimation(float fromValue,
 									std::function<void(float)> callback);
 void StopAnimation(AnimationHandle handle);
 void StopStoryboard(AnimationHandle handle);
+/*
+    @summary
+    Clears active animation state during application shutdown.
+
+    @internal
+*/
+void ResetAnimations();
 void Tick();
 
 }

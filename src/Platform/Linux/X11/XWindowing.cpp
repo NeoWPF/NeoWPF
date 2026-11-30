@@ -156,6 +156,7 @@ const XWindow* XWindowing::FindWindow(void* nativeWindowHandle) const noexcept
 }
 
 bool XWindowing::GetNativeWindowInfo(void* nativeWindowHandle,
+                                     std::uint64_t,
                                      NeoWPF::Contracts::NativeWindowInfo& outInfo) const noexcept
 {
     outInfo = {};

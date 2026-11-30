@@ -79,12 +79,17 @@ void* AWindowing::CreateWindow(const wchar_t*, int, int,
 }
 
 bool AWindowing::GetNativeWindowInfo(
-    void* nativeWindowHandle, NeoWPF::Contracts::NativeWindowInfo& outInfo) const noexcept
+    void* nativeWindowHandle,
+    std::uint64_t generationId,
+    NeoWPF::Contracts::NativeWindowInfo& outInfo) const noexcept
 {
     outInfo = {};
     const auto* window = FindWindow(nativeWindowHandle);
-    ANativeWindow* const nativeWindow = window ? window->NativeWindow() : nullptr;
-    if (!nativeWindow || !m_activityAlive.load(std::memory_order_acquire)) {
+    ANativeWindow* nativeWindow = nullptr;
+    std::shared_ptr<void> lifetimeToken;
+    if (!window || !window->GetNativeWindow(
+            generationId, nativeWindow, lifetimeToken) ||
+        !m_activityAlive.load(std::memory_order_acquire)) {
         return false;
     }
 
@@ -94,12 +99,14 @@ bool AWindowing::GetNativeWindowInfo(
     outInfo.vulkanInstanceExtensions = VulkanInstanceExtensions;
     outInfo.vulkanInstanceExtensionCount = std::size(VulkanInstanceExtensions);
     outInfo.createVulkanSurface = &CreateVulkanSurface;
+    outInfo.lifetimeToken = std::move(lifetimeToken);
     return true;
 }
 
 bool AWindowing::IsWindowAlive(void* nativeWindowHandle) const noexcept
 {
-    return FindWindow(nativeWindowHandle) != nullptr &&
+    const auto* window = FindWindow(nativeWindowHandle);
+    return window && window->HasNativeWindow() &&
         m_activityAlive.load(std::memory_order_acquire);
 }
 
@@ -192,8 +199,12 @@ void AWindowing::CloseWindow(void* nativeWindowHandle) noexcept
         return;
     }
 
-    NeoWPF::Core::CloseWindow(nativeWindowHandle);
-    (*iterator)->SetNativeWindow(nullptr);
+    if (!NeoWPF::Core::CloseWindow(nativeWindowHandle)) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android could not close its native window session");
+        return;
+    }
+    (*iterator)->SetNativeWindow(nullptr, 0, 0);
     m_windows.erase(iterator);
     if (m_windows.empty()) {
         QueueActivityDestroyed();
@@ -258,9 +269,13 @@ bool AWindowing::IsConsoleVisible() const noexcept
 }
 
 void AWindowing::QueueSurfaceAvailable(ANativeWindow* nativeWindow,
+                                      std::uint64_t surfaceLeaseId,
                                       unsigned int width, unsigned int height) noexcept
 {
-    if (!nativeWindow) {
+    if (!nativeWindow || surfaceLeaseId == 0) {
+        if (nativeWindow) {
+            ANativeWindow_release(nativeWindow);
+        }
         return;
     }
     {
@@ -276,6 +291,7 @@ void AWindowing::QueueSurfaceAvailable(ANativeWindow* nativeWindow,
         Event event;
         event.type = EventType::SurfaceAvailable;
         event.nativeWindow = nativeWindow;
+        event.surfaceLeaseId = surfaceLeaseId;
         event.width = width;
         event.height = height;
         m_events.push_back(std::move(event));
@@ -288,8 +304,11 @@ void AWindowing::QueueSurfaceAvailable(ANativeWindow* nativeWindow,
     WakeEventPump();
 }
 
-void AWindowing::QueueSurfaceDestroyed() noexcept
+void AWindowing::QueueSurfaceDestroyed(std::uint64_t surfaceLeaseId) noexcept
 {
+    if (surfaceLeaseId == 0) {
+        return;
+    }
     auto completion = std::make_shared<std::promise<void>>();
     auto finished = completion->get_future();
     {
@@ -299,56 +318,14 @@ void AWindowing::QueueSurfaceDestroyed() noexcept
         }
         Event event;
         event.type = EventType::SurfaceDestroyed;
+        event.surfaceLeaseId = surfaceLeaseId;
         event.completion = std::move(completion);
         m_events.push_back(std::move(event));
         NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Platform,
             NeoWPF::Diagnostics::Level::Trace,
-            "[Android/Surface] queued destroy: stopped=%d queued=%zu",
+            "[Android/Surface] queued destroy: lease=%llu stopped=%d queued=%zu",
+            static_cast<unsigned long long>(surfaceLeaseId),
             m_stopped ? 1 : 0, m_events.size());
-    }
-    WakeEventPump();
-    finished.wait();
-}
-
-void AWindowing::QueueInputQueueCreated(AInputQueue* inputQueue) noexcept
-{
-    if (!inputQueue) {
-        return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(m_eventMutex);
-        NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Input,
-            NeoWPF::Diagnostics::Level::Debug,
-            "T2 QueueInputQueueCreated queue=%p stopped=%d tid=%d",
-            inputQueue, m_stopped, gettid());
-        if (m_stopped) {
-            return;
-        }
-        Event event;
-        event.type = EventType::InputQueueCreated;
-        event.inputQueue = inputQueue;
-        m_events.push_back(std::move(event));
-    }
-    WakeEventPump();
-}
-
-void AWindowing::QueueInputQueueDestroyed(AInputQueue* inputQueue) noexcept
-{
-    if (!inputQueue) {
-        return;
-    }
-    auto completion = std::make_shared<std::promise<void>>();
-    auto finished = completion->get_future();
-    {
-        std::lock_guard<std::mutex> lock(m_eventMutex);
-        if (m_stopped) {
-            return;
-        }
-        Event event;
-        event.type = EventType::InputQueueDestroyed;
-        event.inputQueue = inputQueue;
-        event.completion = std::move(completion);
-        m_events.push_back(std::move(event));
     }
     WakeEventPump();
     finished.wait();
@@ -362,7 +339,7 @@ void AWindowing::QueueActivityDestroyed() noexcept
 
 bool AWindowing::HasSurface() const noexcept
 {
-    return !m_windows.empty() && m_windows.front()->NativeWindow() != nullptr;
+    return !m_windows.empty() && m_windows.front()->HasNativeWindow();
 }
 
 bool AWindowing::WaitForSurface(std::chrono::seconds timeout)
@@ -388,7 +365,6 @@ void AWindowing::Stop() noexcept
         if (m_stopped) {
             return;
         }
-        StopInputQueue();
         m_looper = nullptr;
         m_stopped = true;
         pendingEvents.swap(m_events);
@@ -399,7 +375,7 @@ void AWindowing::Stop() noexcept
         }
     }
     for (auto& window : m_windows) {
-        window->SetNativeWindow(nullptr);
+        window->SetNativeWindow(nullptr, 0, 0);
         window->SetSize(0, 0);
     }
     for (auto& event : pendingEvents) {
@@ -441,11 +417,7 @@ void AWindowing::ProcessEvents() noexcept
             ProcessSurfaceAvailable(event);
             break;
         case EventType::SurfaceDestroyed:
-            ProcessSurfaceDestroyed();
-            break;
-        case EventType::InputQueueCreated:
-        case EventType::InputQueueDestroyed:
-            ProcessInputQueueEvent(event);
+            ProcessSurfaceDestroyed(event.surfaceLeaseId);
             break;
         }
         if (event.completion) {
@@ -473,54 +445,120 @@ void AWindowing::ProcessSurfaceAvailable(Event& event) noexcept
         return;
     }
 
-    ANativeWindow* const previous = window->NativeWindow();
+    ANativeWindow* previous = nullptr;
+    std::shared_ptr<void> previousLifetimeToken;
+    const std::uint64_t previousGeneration = window->GenerationId();
+    const bool hadPrevious = window->GetCurrentNativeWindow(
+        previous, previousLifetimeToken);
     NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Platform,
         NeoWPF::Diagnostics::Level::Trace,
-        "[Android/Surface] applying native window: windowHandle=%p nativeWindow=%p previous=%p extent=%ux%u replacement=%d",
-        window, event.nativeWindow, previous, event.width, event.height,
+        "[Android/Surface] applying native window: windowHandle=%p lease=%llu nativeWindow=%p previous=%p extent=%ux%u replacement=%d",
+        window, static_cast<unsigned long long>(event.surfaceLeaseId),
+        event.nativeWindow, previous, event.width, event.height,
         previous && previous != event.nativeWindow ? 1 : 0);
-    if (previous && previous != event.nativeWindow) {
-        NeoWPF::Core::ReleaseWindowSurface(window);
+    if (hadPrevious && window->SurfaceLeaseId() == event.surfaceLeaseId) {
+        if (previous == event.nativeWindow) {
+            ANativeWindow_release(event.nativeWindow);
+            event.nativeWindow = nullptr;
+            window->SetSize(event.width, event.height);
+            InvalidateWindow(window);
+            return;
+        }
+        ANativeWindow_release(event.nativeWindow);
+        event.nativeWindow = nullptr;
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android reused a surface lease for a different native window");
+        return;
     }
-    window->SetNativeWindow(event.nativeWindow);
+
+    if (hadPrevious &&
+        !NeoWPF::Core::ReleaseWindowSurface(window, previousGeneration)) {
+        ANativeWindow_release(event.nativeWindow);
+        event.nativeWindow = nullptr;
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android could not retire the previous surface generation");
+        return;
+    }
+
+    std::shared_ptr<NeoWPF::Rendering::RenderSurfaceGeneration> generation;
+    try {
+        generation =
+            std::make_shared<NeoWPF::Rendering::RenderSurfaceGeneration>();
+    } catch (const std::exception& exception) {
+        ANativeWindow_release(event.nativeWindow);
+        event.nativeWindow = nullptr;
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android surface generation allocation failed: %s", exception.what());
+        return;
+    } catch (...) {
+        ANativeWindow_release(event.nativeWindow);
+        event.nativeWindow = nullptr;
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android surface generation allocation failed");
+        return;
+    }
+
+    ANativeWindow* const incomingNativeWindow =
+        std::exchange(event.nativeWindow, nullptr);
+    if (!window->SetNativeWindow(
+            incomingNativeWindow, generation->GetId(), event.surfaceLeaseId)) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android native window lease allocation failed");
+        return;
+    }
     event.nativeWindow = nullptr;
     window->SetSize(event.width, event.height);
 
-    if (!previous || previous != window->NativeWindow()) {
-        if (!NeoWPF::Core::AttachWindowSurface(window)) {
-            NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Platform,
-                NeoWPF::Diagnostics::Level::Trace,
-                "[Android/Surface] native window attach failed: windowHandle=%p nativeWindow=%p extent=%ux%u",
-                window, window->NativeWindow(), event.width, event.height);
-            window->SetNativeWindow(nullptr);
-            window->SetSize(0, 0);
-            return;
-        }
-        NeoWPF::Core::SetInputRoot(window);
-        NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Platform,
-            NeoWPF::Diagnostics::Level::Trace,
-            "[Android/Surface] native window installed: windowHandle=%p nativeWindow=%p extent=%ux%u",
-            window, window->NativeWindow(), event.width, event.height);
+    if (!NeoWPF::Core::AttachWindowSurface(window, generation)) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "[Android/Surface] native window attach failed: windowHandle=%p generation=%llu extent=%ux%u",
+            window, static_cast<unsigned long long>(generation->GetId()),
+            event.width, event.height);
+        window->SetNativeWindow(nullptr, 0, 0);
+        window->SetSize(0, 0);
+        return;
     }
+    NeoWPF::Core::SetInputRoot(window);
+    NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Platform,
+        NeoWPF::Diagnostics::Level::Trace,
+        "[Android/Surface] native window installed: windowHandle=%p nativeWindow=%p generation=%llu extent=%ux%u",
+        window, incomingNativeWindow,
+        static_cast<unsigned long long>(generation->GetId()),
+        event.width, event.height);
     InvalidateWindow(window);
 }
 
-void AWindowing::ProcessSurfaceDestroyed() noexcept
+void AWindowing::ProcessSurfaceDestroyed(std::uint64_t surfaceLeaseId) noexcept
 {
     if (m_windows.empty()) {
         return;
     }
     AWindow* const window = m_windows.front().get();
-    if (window->NativeWindow()) {
+    if (window->SurfaceLeaseId() != surfaceLeaseId) {
+        NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Platform,
+            NeoWPF::Diagnostics::Level::Trace,
+            "[Android/Surface] ignored stale teardown: windowHandle=%p lease=%llu currentLease=%llu",
+            window, static_cast<unsigned long long>(surfaceLeaseId),
+            static_cast<unsigned long long>(window->SurfaceLeaseId()));
+        return;
+    }
+    ANativeWindow* nativeWindow = nullptr;
+    std::shared_ptr<void> lifetimeToken;
+    const std::uint64_t generationId = window->GenerationId();
+    if (window->GetNativeWindow(generationId, nativeWindow, lifetimeToken)) {
         unsigned int width = 0;
         unsigned int height = 0;
         window->GetSize(width, height);
         NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Platform,
             NeoWPF::Diagnostics::Level::Trace,
             "[Android/Surface] removing native window: windowHandle=%p nativeWindow=%p extent=%ux%u",
-            window, window->NativeWindow(), width, height);
-        NeoWPF::Core::ReleaseWindowSurface(window);
-        window->SetNativeWindow(nullptr);
+            window, nativeWindow, width, height);
+        if (!NeoWPF::Core::ReleaseWindowSurface(window, generationId)) {
+            NeoWPF::Diagnostics::Catastrophic(
+                "Android surface generation retirement failed");
+            return;
+        }
+        window->SetNativeWindow(nullptr, 0, 0);
         window->SetSize(0, 0);
     }
 }

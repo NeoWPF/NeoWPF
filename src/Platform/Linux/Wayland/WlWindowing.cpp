@@ -175,6 +175,7 @@ void* WlWindowing::CreateWindow(
 }
 
 bool WlWindowing::GetNativeWindowInfo(void* nativeWindowHandle,
+                                     std::uint64_t,
                                      NeoWPF::Contracts::NativeWindowInfo& outInfo) const noexcept
 {
     outInfo = {};

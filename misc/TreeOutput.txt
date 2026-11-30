@@ -1,7 +1,4 @@
-﻿Code Statistics:
-Total lines (including whitespace): 267,942
-Lines of code (excluding whitespace): 240,907
-NeoWPF
+﻿NeoWPF
 ├── .git_hooks
 │   ├── commit-msg
 │   └── pre-commit

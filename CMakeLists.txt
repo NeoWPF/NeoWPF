@@ -821,11 +821,8 @@ elseif(ANDROID)
             CURL::libcurl
             ZLIB::ZLIB
     )
-    target_compile_definitions(NeoWPF INTERFACE
-        "main=NeoWPFAndroidApplicationMain"
-    )
     target_link_options(NeoWPF INTERFACE
-        "-Wl,-u,ANativeActivity_onCreate"
+        "-Wl,-u,JNI_OnLoad"
     )
     message(STATUS "NeoWPF Android configuration selected with Vulkan renderer backend.")
 endif()

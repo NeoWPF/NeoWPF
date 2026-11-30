@@ -6,6 +6,7 @@
 #include <NeoWPF/UI/Properties/Registration/DependencyPropertyRegistration.h>
 #include <NeoWPF/UI/Markup/Xaml/Parsing/XamlMarkupExtension.h>
 #include <NeoWPF/UI/Markup/Xaml/Runtime/XamlTypeRegistry.h>
+#include <NeoWPF/UI/Animation/AnimationController.h>
 #include <NeoWPF/Diagnostics/CrashHandler.h>
 #include <NeoWPF/Diagnostics/Logger.h>
 #include <NeoWPF/Diagnostics/PerformanceMetrics.h>
@@ -199,6 +200,8 @@ void Application::Shutdown()
     if (s_shutdown.exchange(true, std::memory_order_acq_rel)) {
         return;
     }
+
+    NeoWPF::UI::ResetAnimations();
 
     if (s_initialized.load(std::memory_order_acquire) && s_current) {
         try {

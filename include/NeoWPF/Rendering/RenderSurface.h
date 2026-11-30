@@ -12,13 +12,48 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 #pragma once
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <utility>
 
 namespace NeoWPF::Rendering {
+
+struct RenderSurfaceKey {
+    void* nativeWindowHandle = nullptr;
+    std::uint64_t generationId = 0;
+
+    /*
+        @summary
+        Compares both the stable window handle and its surface generation.
+
+        @internal
+    */
+    bool operator==(const RenderSurfaceKey& other) const noexcept
+    {
+        return nativeWindowHandle == other.nativeWindowHandle &&
+            generationId == other.generationId;
+    }
+};
+
+struct RenderSurfaceKeyHash {
+    /*
+        @summary
+        Computes a hash for a native window and surface generation pair.
+
+        @internal
+    */
+    std::size_t operator()(const RenderSurfaceKey& key) const noexcept
+    {
+        const auto handleHash = std::hash<void*>{}(key.nativeWindowHandle);
+        const auto generationHash = std::hash<std::uint64_t>{}(key.generationId);
+        return handleHash ^ (generationHash + 0x9e3779b9u +
+                             (handleHash << 6) + (handleHash >> 2));
+    }
+};
 
 /*
     @summary
@@ -83,9 +118,9 @@ public:
 
         @internal
     */
-    void Invalidate()
+    void Invalidate() noexcept
     {
-        auto destructionLock = LockForDestruction();
+        m_active.store(false, std::memory_order_release);
     }
 
 private:
@@ -157,11 +192,22 @@ struct RenderSurface {
 
         @internal
     */
-    void Invalidate() const
+    void Invalidate() const noexcept
     {
         if (generation) {
             generation->Invalidate();
         }
+    }
+
+    /*
+        @summary
+        Returns the exact key for this surface generation.
+
+        @internal
+    */
+    RenderSurfaceKey GetKey() const noexcept
+    {
+        return {nativeWindowHandle, GetGenerationId()};
     }
 };
 

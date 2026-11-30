@@ -82,9 +82,9 @@ void WaitDestroy(const DestroyWait& wait)
 
 }
 
-bool ReleaseWindowSurface(void* handle)
+bool ReleaseWindowSurface(void* handle, std::uint64_t generationId)
 {
-    if (!handle) {
+    if (!handle || generationId == 0) {
         return false;
     }
 
@@ -93,13 +93,15 @@ bool ReleaseWindowSurface(void* handle)
         std::lock_guard<std::mutex> lock(App().windowSessionsMutex);
         const auto session = std::find_if(
             App().windowSessions.begin(), App().windowSessions.end(),
-            [handle](const WindowSession& candidate) {
-                return candidate.renderSurface.nativeWindowHandle == handle;
+            [handle, generationId](const WindowSession& candidate) {
+                return candidate.renderSurface.nativeWindowHandle == handle &&
+                    candidate.renderSurface.GetGenerationId() == generationId;
             });
         if (session == App().windowSessions.end()) {
             NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Application,
                 NeoWPF::Diagnostics::Level::Trace,
-                "[Surface] release lookup missed: handle=%p sessionCount=%zu", handle,
+                "[Surface] release lookup missed: handle=%p generation=%llu sessionCount=%zu",
+                handle, static_cast<unsigned long long>(generationId),
                 App().windowSessions.size());
             return false;
         }
@@ -121,9 +123,11 @@ bool ReleaseWindowSurface(void* handle)
     return true;
 }
 
-bool AttachWindowSurface(void* handle)
+bool AttachWindowSurface(
+    void* handle,
+    std::shared_ptr<NeoWPF::Rendering::RenderSurfaceGeneration> generation)
 {
-    if (!handle) {
+    if (!handle || !generation || !generation->IsActive()) {
         return false;
     }
 
@@ -152,6 +156,7 @@ bool AttachWindowSurface(void* handle)
 
     session->renderSurface = NeoWPF::Rendering::RenderSurface{};
     session->renderSurface.nativeWindowHandle = handle;
+    session->renderSurface.generation = std::move(generation);
     session->width = 0;
     session->height = 0;
     session->needsLayout = true;

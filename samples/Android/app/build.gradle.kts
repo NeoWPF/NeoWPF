@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.asterin.neowpf.android"
+    namespace = "com.asterin.neowpf.android.sample"
     compileSdk = 36
     ndkVersion = "29.0.14206865"
 
@@ -23,6 +23,7 @@ android {
                 cppFlags += "-std=c++20"
             }
         }
+
     }
 
     externalNativeBuild {
@@ -31,4 +32,8 @@ android {
             version = "3.22.1"
         }
     }
+}
+
+dependencies {
+    implementation(project(":neowpf-android-host"))
 }

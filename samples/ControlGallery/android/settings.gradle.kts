@@ -15,3 +15,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NeoWPFControlGallery"
+include(":neowpf-android-host")
+project(":neowpf-android-host").projectDir =
+    file("../../../android/Gradle/Host")

@@ -48,17 +48,19 @@ bool HasExtension(const std::vector<VkExtensionProperties>& extensions, const ch
 
 }
 
-VulkanRendering::WindowContext* VulkanRendering::FindWindowContext(void* nativeWindowHandle) noexcept
+VulkanRendering::WindowContext* VulkanRendering::FindWindowContext(
+    const NeoWPF::Rendering::RenderSurfaceKey& key) noexcept
 {
     std::lock_guard<std::mutex> lock(m_windowContextsMutex);
-    const auto iterator = m_windowContexts.find(nativeWindowHandle);
+    const auto iterator = m_windowContexts.find(key);
     return iterator == m_windowContexts.end() ? nullptr : iterator->second.get();
 }
 
-const VulkanRendering::WindowContext* VulkanRendering::FindWindowContext(void* nativeWindowHandle) const noexcept
+const VulkanRendering::WindowContext* VulkanRendering::FindWindowContext(
+    const NeoWPF::Rendering::RenderSurfaceKey& key) const noexcept
 {
     std::lock_guard<std::mutex> lock(m_windowContextsMutex);
-    const auto iterator = m_windowContexts.find(nativeWindowHandle);
+    const auto iterator = m_windowContexts.find(key);
     return iterator == m_windowContexts.end() ? nullptr : iterator->second.get();
 }
 
@@ -87,7 +89,8 @@ bool VulkanRendering::InitializeDevice(const NeoWPF::Rendering::RenderSurface& s
 
     NeoWPF::Contracts::NativeWindowInfo windowInfo;
     auto* platform = NeoWPF::Platform::CurrentPlatform();
-    if (!platform || !platform->Windowing().GetNativeWindowInfo(nativeWindowHandle, windowInfo) ||
+    if (!platform || !platform->Windowing().GetNativeWindowInfo(
+            nativeWindowHandle, surface.GetGenerationId(), windowInfo) ||
         !windowInfo.window || !windowInfo.createVulkanSurface) {
         NeoWPF::Diagnostics::Catastrophic(
             "[Vulkan] Invalid surface factory: platform=%p window=%p display=%p callback=%p",
@@ -218,7 +221,7 @@ bool VulkanRendering::CreateSurface(const NeoWPF::Rendering::RenderSurface& surf
     }
     {
         std::lock_guard<std::mutex> lock(m_windowContextsMutex);
-        if (m_windowContexts.find(surface.nativeWindowHandle) != m_windowContexts.end()) {
+        if (m_windowContexts.find(surface.GetKey()) != m_windowContexts.end()) {
             NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
                 NeoWPF::Diagnostics::Level::Trace,
                 "[Vulkan/Surface] create reuses context: handle=%p generation=%llu contextCount=%zu",
@@ -230,7 +233,8 @@ bool VulkanRendering::CreateSurface(const NeoWPF::Rendering::RenderSurface& surf
 
     NeoWPF::Contracts::NativeWindowInfo windowInfo;
     auto* platform = NeoWPF::Platform::CurrentPlatform();
-    if (!platform || !platform->Windowing().GetNativeWindowInfo(surface.nativeWindowHandle, windowInfo) ||
+    if (!platform || !platform->Windowing().GetNativeWindowInfo(
+            surface.nativeWindowHandle, surface.GetGenerationId(), windowInfo) ||
         !windowInfo.window || !windowInfo.createVulkanSurface) {
         NeoWPF::Diagnostics::Catastrophic("[Vulkan] Invalid surface factory for rendering surface");
         return false;
@@ -246,6 +250,7 @@ bool VulkanRendering::CreateSurface(const NeoWPF::Rendering::RenderSurface& surf
 
     auto context = std::make_shared<WindowContext>();
     context->transparent = windowInfo.surfaceAlpha == NeoWPF::Contracts::SurfaceAlpha::Premultiplied;
+    context->nativeWindowLifetimeToken = std::move(windowInfo.lifetimeToken);
     const bool nativeSurfaceCreated = windowInfo.createVulkanSurface(
             windowInfo.vulkanSurfaceUserData, m_instance, windowInfo.window,
             windowInfo.display, &context->surface);
@@ -278,7 +283,7 @@ bool VulkanRendering::CreateSurface(const NeoWPF::Rendering::RenderSurface& surf
         context->framebuffers.size(), context->commandBuffers.size(),
         context->commandPool != VK_NULL_HANDLE ? 1 : 0, context->transparent ? 1 : 0);
     std::lock_guard<std::mutex> lock(m_windowContextsMutex);
-    m_windowContexts.emplace(surface.nativeWindowHandle, std::move(context));
+    m_windowContexts.emplace(surface.GetKey(), std::move(context));
     return true;
 }
 
@@ -288,7 +293,7 @@ void VulkanRendering::DestroySurface(const NeoWPF::Rendering::RenderSurface& sur
     std::shared_ptr<WindowContext> context;
     {
         std::lock_guard<std::mutex> lock(m_windowContextsMutex);
-        const auto iterator = m_windowContexts.find(surface.nativeWindowHandle);
+        const auto iterator = m_windowContexts.find(surface.GetKey());
         if (iterator == m_windowContexts.end()) {
             return;
         }
@@ -350,7 +355,7 @@ void VulkanRendering::Resize(const NeoWPF::Rendering::RenderSurface& surface,
                              unsigned int width, unsigned int height) noexcept
 {
     std::lock_guard<std::recursive_mutex> renderLock(m_renderMutex);
-    auto* context = FindWindowContext(surface.nativeWindowHandle);
+    auto* context = FindWindowContext(surface.GetKey());
     if (m_initialized && context && width > 0 && height > 0 &&
         (context->swapchainExtent.width != width || context->swapchainExtent.height != height)) {
         vkDeviceWaitIdle(m_device);
@@ -365,7 +370,7 @@ void VulkanRendering::Resize(const NeoWPF::Rendering::RenderSurface& surface,
 void VulkanRendering::BeginFrame(const NeoWPF::Rendering::RenderSurface& surface)
 {
     std::lock_guard<std::recursive_mutex> renderLock(m_renderMutex);
-    auto* context = FindWindowContext(surface.nativeWindowHandle);
+    auto* context = FindWindowContext(surface.GetKey());
     if (!m_initialized || !context || context->swapchainExtent.width == 0 || context->swapchainExtent.height == 0) {
         return;
     }
@@ -433,7 +438,7 @@ void VulkanRendering::BeginFrame(const NeoWPF::Rendering::RenderSurface& surface
 void VulkanRendering::Present(const NeoWPF::Rendering::RenderSurface& surface)
 {
     std::lock_guard<std::recursive_mutex> renderLock(m_renderMutex);
-    auto* context = FindWindowContext(surface.nativeWindowHandle);
+    auto* context = FindWindowContext(surface.GetKey());
     if (!context || !context->frameActive) {
         return;
     }

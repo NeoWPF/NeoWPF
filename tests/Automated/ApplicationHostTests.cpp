@@ -18,7 +18,9 @@ public:
         return nullptr;
     }
 
-    bool GetNativeWindowInfo(void*, NeoWPF::Contracts::NativeWindowInfo&) const noexcept override
+    bool GetNativeWindowInfo(
+        void*, std::uint64_t,
+        NeoWPF::Contracts::NativeWindowInfo&) const noexcept override
     {
         return false;
     }

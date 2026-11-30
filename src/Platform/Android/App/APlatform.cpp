@@ -4,6 +4,7 @@
 #include <NeoWPF/Core/Application/ApplicationInternal.h>
 #include <NeoWPF/Core/Application/Resources/Embedded/FallbackFont.h>
 #include <NeoWPF/Diagnostics/Logger.h>
+#include <NeoWPF/Platform/Android/ABridge.h>
 #include <NeoWPF/Platform/PlatformUtils.h>
 #include <NeoWPF/Rendering/Text/FontDatabase.h>
 #include <NeoWPF/Rendering/TextRenderer.h>
@@ -201,7 +202,7 @@ void APlatform::UninstallCrashHandler() noexcept
 std::wstring APlatform::CurrentModulePath() const
 {
     Dl_info moduleInfo{};
-    const auto symbol = dlsym(RTLD_DEFAULT, "ANativeActivity_onCreate");
+    const auto symbol = NeoWPF::Platform::Android::AGetModuleSymbol();
     if (!symbol || dladdr(symbol, &moduleInfo) == 0 || !moduleInfo.dli_fname) {
         return {};
     }

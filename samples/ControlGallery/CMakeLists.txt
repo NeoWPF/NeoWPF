@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(NEOWPF_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." CACHE PATH "Path to the NeoWPF source tree")
 set(NEOWPF_LIBRARY "" CACHE FILEPATH "Path to the NeoWPF library")
+set(NEOWPF_ENTRY_OBJECT "" CACHE FILEPATH "Path to the NeoWPF desktop entry object")
 if(NOT EXISTS "${NEOWPF_ROOT}/include/NeoWPF")
     message(FATAL_ERROR "NEOWPF_ROOT does not contain include/NeoWPF: ${NEOWPF_ROOT}")
 endif()
@@ -64,6 +65,33 @@ if(CONTROL_GALLERY_SOURCES)
         )
     endif()
 
+    if(NOT ANDROID)
+        if(NOT NEOWPF_ENTRY_OBJECT)
+            if(WIN32)
+                set(NEOWPF_ENTRY_OBJECT_NAME "NeoWPF.Windows.Entry.obj")
+                set(NEOWPF_ENTRY_PLATFORM "Windows")
+            else()
+                set(NEOWPF_ENTRY_OBJECT_NAME "NeoWPF.Linux.Entry.o")
+                set(NEOWPF_ENTRY_PLATFORM "Linux")
+            endif()
+            if(CMAKE_CONFIGURATION_TYPES)
+                set(NEOWPF_ENTRY_OBJECT
+                    "${NEOWPF_ROOT}/NWpfBuild/${NEOWPF_ENTRY_PLATFORM}/$<CONFIG>/${NEOWPF_ENTRY_OBJECT_NAME}")
+            else()
+                if(NOT CMAKE_BUILD_TYPE)
+                    set(NEOWPF_ENTRY_CONFIGURATION "Debug")
+                else()
+                    set(NEOWPF_ENTRY_CONFIGURATION "${CMAKE_BUILD_TYPE}")
+                endif()
+                set(NEOWPF_ENTRY_OBJECT
+                    "${NEOWPF_ROOT}/NWpfBuild/${NEOWPF_ENTRY_PLATFORM}/${NEOWPF_ENTRY_CONFIGURATION}/${NEOWPF_ENTRY_OBJECT_NAME}")
+            endif()
+        endif()
+        target_link_libraries(${NEOWPF_CONTROL_GALLERY_TARGET} PRIVATE
+            "${NEOWPF_ENTRY_OBJECT}"
+        )
+    endif()
+
     target_include_directories(${NEOWPF_CONTROL_GALLERY_TARGET} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/include"
         "${CMAKE_CURRENT_SOURCE_DIR}/include/Gallery"
@@ -71,12 +99,8 @@ if(CONTROL_GALLERY_SOURCES)
     )
 
     if(ANDROID)
-        set_source_files_properties(
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/App.cpp"
-            PROPERTIES COMPILE_DEFINITIONS "main=NeoWPFAndroidApplicationMain"
-        )
         target_link_options(${NEOWPF_CONTROL_GALLERY_TARGET} PRIVATE
-            "-Wl,-u,ANativeActivity_onCreate"
+            "-Wl,-u,JNI_OnLoad"
         )
         target_link_libraries(${NEOWPF_CONTROL_GALLERY_TARGET} PRIVATE
             "${NEOWPF_LIBRARY}"

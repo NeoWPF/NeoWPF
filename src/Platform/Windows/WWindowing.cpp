@@ -92,7 +92,10 @@ void* WWindowing::CreateWindow(
     return nativeHandle;
 }
 
-bool WWindowing::GetNativeWindowInfo(void* nativeWindowHandle, NeoWPF::Contracts::NativeWindowInfo& outInfo) const noexcept
+bool WWindowing::GetNativeWindowInfo(
+    void* nativeWindowHandle,
+    std::uint64_t,
+    NeoWPF::Contracts::NativeWindowInfo& outInfo) const noexcept
 {
     outInfo = {};
     if (!IsWindowAlive(nativeWindowHandle)) {

@@ -105,12 +105,14 @@ TEST(SessionTests, SurfaceReattachGetsFreshGeneration)
         life = found->lifecycle;
     }
 
-    ASSERT_TRUE(NeoWPF::Core::ReleaseWindowSurface(&handle));
+    ASSERT_TRUE(NeoWPF::Core::ReleaseWindowSurface(
+        &handle, original.GetGenerationId()));
 
     EXPECT_TRUE(HasSession(&handle));
     EXPECT_FALSE(original.IsValid());
     EXPECT_FALSE(life.IsActive());
-    EXPECT_TRUE(NeoWPF::Core::AttachWindowSurface(&handle));
+    EXPECT_TRUE(NeoWPF::Core::AttachWindowSurface(
+        &handle, std::make_shared<NeoWPF::Rendering::RenderSurfaceGeneration>()));
 
     NeoWPF::Rendering::RenderSurface replacement;
     {
@@ -128,6 +130,27 @@ TEST(SessionTests, SurfaceReattachGetsFreshGeneration)
     EXPECT_TRUE(life.IsActive());
 }
 
+TEST(SessionTests, ReleaseRejectsStaleGeneration)
+{
+    int handle = 0;
+    SessionGuard session(&handle);
+    NeoWPF::Rendering::RenderSurface surface;
+    {
+        auto& app = NeoWPF::Core::GetAppState();
+        std::lock_guard<std::mutex> lock(app.windowSessionsMutex);
+        const auto found = std::find_if(app.windowSessions.begin(), app.windowSessions.end(),
+            [&handle](const NeoWPF::Core::WindowSession& current) {
+                return current.renderSurface.nativeWindowHandle == &handle;
+            });
+        ASSERT_NE(found, app.windowSessions.end());
+        surface = found->renderSurface;
+    }
+
+    EXPECT_FALSE(NeoWPF::Core::ReleaseWindowSurface(
+        &handle, surface.GetGenerationId() + 1));
+    EXPECT_TRUE(surface.IsValid());
+}
+
 TEST(SessionTests, DestroyInvalidatesGeneration)
 {
     int handle = 0;
@@ -139,7 +162,7 @@ TEST(SessionTests, DestroyInvalidatesGeneration)
     EXPECT_FALSE(surface.IsValid());
 }
 
-TEST(SessionTests, InvalidationWaitsForRenderUse)
+TEST(SessionTests, InvalidationDoesNotWaitForRenderUse)
 {
     int handle = 0;
     NeoWPF::Rendering::RenderSurface surface{&handle};
@@ -156,9 +179,10 @@ TEST(SessionTests, InvalidationWaitsForRenderUse)
     });
     started.get_future().wait();
 
-    EXPECT_EQ(complete.wait_for(std::chrono::milliseconds(10)), std::future_status::timeout);
+    const auto invalidationStatus =
+        complete.wait_for(std::chrono::milliseconds(100));
     use = {};
-    EXPECT_EQ(complete.wait_for(std::chrono::seconds(1)), std::future_status::ready);
+    EXPECT_EQ(invalidationStatus, std::future_status::ready);
     worker.join();
     EXPECT_FALSE(surface.IsValid());
     EXPECT_FALSE(surface.TryAcquireUse().owns_lock());

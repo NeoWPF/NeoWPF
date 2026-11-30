@@ -15,7 +15,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     FetchContent_MakeAvailable(googletest)
 
     add_executable(NeoWPF.AutomatedTests
-        tests/Automated/AndroidNativeActivityTests.cpp
+        tests/Automated/Platform/Android/Host/LifecycleTests.cpp
         tests/Automated/EntryRunnerTests.cpp
         tests/Automated/ApplicationTests.cpp
         tests/Automated/PlatformRegistryTests.cpp
@@ -89,7 +89,7 @@ if(BUILD_TESTING AND NOT ANDROID)
 
     if(NOT ANDROID)
         target_sources(NeoWPF.AutomatedTests PRIVATE
-            src/Platform/Android/App/AActivityLifecycle.cpp
+            src/Platform/Android/App/AHostLifecycle.cpp
         )
     endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")

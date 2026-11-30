@@ -138,6 +138,10 @@ void StopStoryboard(AnimationHandle handle) {
     GetAnimations().erase(it);
 }
 
+void ResetAnimations() {
+    GetAnimations().clear();
+}
+
 void Tick() {
     auto& animations = GetAnimations();
     for (auto& [handle, animation] : animations) {

@@ -13,6 +13,7 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -69,6 +70,7 @@ struct NativeWindowInfo {
     std::size_t vulkanInstanceExtensionCount = 0;
     VulkanSurfaceCreateCallback createVulkanSurface = nullptr;
     void* vulkanSurfaceUserData = nullptr;
+    std::shared_ptr<void> lifetimeToken;
 };
 
 class IWindowing {
@@ -80,7 +82,27 @@ public:
         int width,
         int height,
         std::shared_ptr<NeoWPF::UI::Window> windowHost = nullptr) = 0;
-    virtual bool GetNativeWindowInfo(void* nativeWindowHandle, NativeWindowInfo& outInfo) const noexcept = 0;
+    /*
+        @summary
+        Obtains native window details for an exact surface generation.
+
+        @param nativeWindowHandle
+        Stable native window handle.
+
+        @param generationId
+        Unique identifier for the requested surface generation.
+
+        @param outInfo
+        Receives the native window information and its lifetime token.
+
+        @returns
+        True when that surface generation is still available.
+
+        @internal
+    */
+    virtual bool GetNativeWindowInfo(void* nativeWindowHandle,
+                                     std::uint64_t generationId,
+                                     NativeWindowInfo& outInfo) const noexcept = 0;
     virtual bool IsWindowAlive(void* nativeWindowHandle) const noexcept = 0;
     virtual void GetWindowSize(void* nativeWindowHandle, unsigned int& outWidth, unsigned int& outHeight) const noexcept = 0;
     /*

@@ -1,7 +1,7 @@
 #include <NeoWPF/NeoWPF.h>
 #include <Gallery/MainWindow.h>
 
-int main()
+int NeoWPF::Core::Entry(const NeoWPF::Core::LaunchContext&)
 {
     NeoWPF::Core::Application::Initialize();
     NeoWPF::Diagnostics::InitializeCrashHandler();
@@ -10,7 +10,6 @@ int main()
     NeoWPF::Core::Application::Current().CreateWindow(windowHost, 720, 420);
 
     const auto result = NeoWPF::Core::Application::Run();
-    NeoWPF::Core::Application::Shutdown();
     NeoWPF::Diagnostics::ShutdownCrashHandler();
     return result;
 }

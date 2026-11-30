@@ -15,6 +15,8 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 
 namespace NeoWPF::Platform::Android {
 
@@ -30,11 +32,61 @@ public:
 
     /*
         @summary
-        Returns the currently retained native surface.
+        Returns the retained native surface for the requested generation.
+
+        @param generationId
+        Exact native surface generation.
+
+        @param outNativeWindow
+        Receives the acquired native window pointer.
+
+        @param outLifetimeToken
+        Receives a lease that keeps the native window alive.
 
         @internal
     */
-    ANativeWindow* NativeWindow() const noexcept;
+    bool GetNativeWindow(std::uint64_t generationId,
+                         ANativeWindow*& outNativeWindow,
+                         std::shared_ptr<void>& outLifetimeToken) const noexcept;
+
+    /*
+        @summary
+        Returns the currently retained native surface and a lifetime lease.
+
+        @param outNativeWindow
+        Receives the native window pointer.
+
+        @param outLifetimeToken
+        Receives a lease that keeps the native window alive.
+
+        @internal
+    */
+    bool GetCurrentNativeWindow(ANativeWindow*& outNativeWindow,
+                                std::shared_ptr<void>& outLifetimeToken) const noexcept;
+
+    /*
+        @summary
+        Indicates whether a native surface is currently retained.
+
+        @internal
+    */
+    bool HasNativeWindow() const noexcept;
+
+    /*
+        @summary
+        Returns the current native surface generation identifier.
+
+        @internal
+    */
+    std::uint64_t GenerationId() const noexcept;
+
+    /*
+        @summary
+        Returns the Java lease identifier for the current native surface.
+
+        @internal
+    */
+    std::uint64_t SurfaceLeaseId() const noexcept;
 
     /*
         @summary
@@ -43,9 +95,17 @@ public:
         @param nativeWindow
         Acquired Android native window, or null.
 
+        @param generationId
+        Native surface generation identifier.
+
+        @param surfaceLeaseId
+        Java surface lease identifier, or zero when clearing the window.
+
         @internal
     */
-    void SetNativeWindow(ANativeWindow* nativeWindow) noexcept;
+    bool SetNativeWindow(ANativeWindow* nativeWindow,
+                         std::uint64_t generationId,
+                         std::uint64_t surfaceLeaseId) noexcept;
 
     /*
         @summary
@@ -76,7 +136,10 @@ public:
     void GetSize(unsigned int& width, unsigned int& height) const noexcept;
 
 private:
-    std::atomic<ANativeWindow*> m_nativeWindow{nullptr};
+    mutable std::mutex m_nativeWindowMutex;
+    std::shared_ptr<ANativeWindow> m_nativeWindow;
+    std::uint64_t m_generationId = 0;
+    std::uint64_t m_surfaceLeaseId = 0;
     std::atomic<std::uint64_t> m_size{0};
 };
 

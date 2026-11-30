@@ -13,11 +13,11 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 
 #include <NeoWPF/Contracts/IWindowing.h>
 
-#include <android/input.h>
 #include <android/looper.h>
 #include <android/native_window.h>
 
 #include <atomic>
+#include <cstdint>
 #include <deque>
 #include <future>
 #include <memory>
@@ -27,20 +27,6 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 namespace NeoWPF::Platform::Android {
 
 class AWindow;
-
-/*
-    @summary
-    Converts an Android keycode to a NeoWPF key code.
-
-    @param keyCode
-    Android keycode.
-
-    @returns
-    The matching key code, or `Key::None` when it is not mapped.
-
-    @internal
-*/
-int TranslateAndroidKeyCode(int keyCode) noexcept;
 
 /*
     @summary
@@ -92,6 +78,7 @@ public:
         @internal
     */
     bool GetNativeWindowInfo(void* nativeWindowHandle,
+                             std::uint64_t generationId,
                              NeoWPF::Contracts::NativeWindowInfo& outInfo) const noexcept override;
 
     /*
@@ -203,7 +190,7 @@ public:
 
     /*
         @summary
-        Processes queued window and input-queue lifecycle events.
+        Processes queued surface lifecycle events.
 
         @param timeout
         Maximum time to wait for an event.
@@ -258,6 +245,9 @@ public:
         @param nativeWindow
         Acquired native surface reference; ownership transfers to this object.
 
+        @param surfaceLeaseId
+        Java surface lease identifier paired with its destruction callback.
+
         @param width
         Surface width in pixels.
 
@@ -267,37 +257,19 @@ public:
         @internal
     */
     void QueueSurfaceAvailable(ANativeWindow* nativeWindow,
+                               std::uint64_t surfaceLeaseId,
                                unsigned int width, unsigned int height) noexcept;
 
     /*
         @summary
-        Queues surface teardown and waits for render use to stop.
+        Queues teardown for the specified surface lease.
+
+        @param surfaceLeaseId
+        Java surface lease identifier.
 
         @internal
     */
-    void QueueSurfaceDestroyed() noexcept;
-
-    /*
-        @summary
-        Queues a borrowed input queue for attachment to the application looper.
-
-        @param inputQueue
-        NativeActivity input queue, valid until its destroy callback returns.
-
-        @internal
-    */
-    void QueueInputQueueCreated(AInputQueue* inputQueue) noexcept;
-
-    /*
-        @summary
-        Detaches an input queue before its destroy callback returns.
-
-        @param inputQueue
-        NativeActivity input queue being destroyed.
-
-        @internal
-    */
-    void QueueInputQueueDestroyed(AInputQueue* inputQueue) noexcept;
+    void QueueSurfaceDestroyed(std::uint64_t surfaceLeaseId) noexcept;
 
     /*
         @summary
@@ -341,14 +313,12 @@ private:
     enum class EventType {
         SurfaceAvailable,
         SurfaceDestroyed,
-        InputQueueCreated,
-        InputQueueDestroyed,
     };
 
     struct Event {
         EventType type = EventType::SurfaceDestroyed;
         ANativeWindow* nativeWindow = nullptr;
-        AInputQueue* inputQueue = nullptr;
+        std::uint64_t surfaceLeaseId = 0;
         unsigned int width = 0;
         unsigned int height = 0;
         std::shared_ptr<std::promise<void>> completion;
@@ -388,42 +358,7 @@ private:
 
         @internal
     */
-    void ProcessSurfaceDestroyed() noexcept;
-    /*
-        @summary
-        Attaches an input queue to the application thread's looper.
-
-        @internal
-    */
-    void ProcessInputQueueEvent(Event& event) noexcept;
-    /*
-        @summary
-        Processes a NativeActivity input event.
-
-        @internal
-    */
-    int HandleInputQueueEvent(void* event) noexcept;
-    /*
-        @summary
-        Translates a NativeActivity key event into framework keyboard input.
-
-        @internal
-    */
-    int HandleKeyInputEvent(AInputEvent* event) noexcept;
-    /*
-        @summary
-        Translates a NativeActivity motion event into framework pointer input.
-
-        @internal
-    */
-    int HandlePointerInputEvent(AInputEvent* event) noexcept;
-    /*
-        @summary
-        Detaches the current input queue from the application looper.
-
-        @internal
-    */
-    void StopInputQueue() noexcept;
+    void ProcessSurfaceDestroyed(std::uint64_t surfaceLeaseId) noexcept;
     /*
         @summary
         Wakes the application thread's looper for queued events.
@@ -431,14 +366,6 @@ private:
         @internal
     */
     void WakeEventPump() noexcept;
-    /*
-        @summary
-        Drains input events signaled on the application thread's looper.
-
-        @internal
-    */
-    static int InputQueueLooperCallback(int fd, int events, void* context) noexcept;
-
     std::vector<std::unique_ptr<AWindow>> m_windows;
     std::atomic<bool> m_activityAlive{true};
     std::atomic<int> m_exitCode{0};
@@ -447,7 +374,6 @@ private:
     mutable std::mutex m_eventMutex;
     std::deque<Event> m_events;
     ALooper* m_looper = nullptr;
-    AInputQueue* m_inputQueue = nullptr;
     bool m_stopped = false;
 };
 

@@ -25,6 +25,7 @@ SOURCE_DIRECTORIES = (
     ROOT / "NeoLint" / "src",
     ROOT / "NeoLint" / "include",
     ROOT / "dotnet",
+    ROOT / "android",
 )
 
 

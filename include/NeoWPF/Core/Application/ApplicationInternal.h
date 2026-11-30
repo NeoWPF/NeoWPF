@@ -16,6 +16,7 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 #include <chrono>
 #include <cstddef>
 #include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -154,12 +155,15 @@ int RunDesktopApp(std::chrono::seconds timeout);
     @param handle
     Stable window handle.
 
+    @param generationId
+    Exact surface generation to release.
+
     @returns
     True when release completes for an existing session.
 
     @internal
 */
-bool ReleaseWindowSurface(void* handle);
+bool ReleaseWindowSurface(void* handle, std::uint64_t generationId);
 
 /*
     @summary
@@ -168,12 +172,17 @@ bool ReleaseWindowSurface(void* handle);
     @param handle
     Stable window handle.
 
+    @param generation
+    New surface generation to attach.
+
     @returns
     True when the surface attaches and the session activates.
 
     @internal
 */
-bool AttachWindowSurface(void* handle);
+bool AttachWindowSurface(
+    void* handle,
+    std::shared_ptr<NeoWPF::Rendering::RenderSurfaceGeneration> generation);
 
 /*
     @summary

@@ -18,6 +18,10 @@ android {
             abiFilters += "arm64-v8a"
         }
 
+        dependencies {
+            implementation(project(":neowpf-android-host"))
+        }
+
         externalNativeBuild {
             cmake {
                 cppFlags += "-std=c++20"

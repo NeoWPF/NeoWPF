@@ -4,6 +4,7 @@
 #include <NeoWPF/Core/Application/ApplicationInternal.h>
 #include <NeoWPF/Diagnostics/PerformanceMetrics.h>
 #include <NeoWPF/Rendering/Renderer.h>
+#include <NeoWPF/UI/Animation/AnimationController.h>
 
 #include <chrono>
 #include <mutex>
@@ -38,6 +39,23 @@ TEST(ApplicationTests, LifecycleHooksRunOncePerLifecycle)
     NeoWPF::Core::Application::Shutdown();
     EXPECT_EQ(application->quitCount, 2);
     NeoWPF::Core::Application::SetCurrent(nullptr);
+}
+
+TEST(ApplicationTests, ShutdownClearsActiveAnimationCallbacks)
+{
+    NeoWPF::Core::Application::Initialize();
+
+    bool callbackInvoked = false;
+    ASSERT_NE(
+        NeoWPF::UI::BeginValueAnimation(
+            0.0f, 1.0f, 1.0f,
+            [&callbackInvoked](float) { callbackInvoked = true; }),
+        NeoWPF::UI::kInvalidAnimationHandle);
+
+    NeoWPF::Core::Application::Shutdown();
+    NeoWPF::UI::Tick();
+
+    EXPECT_FALSE(callbackInvoked);
 }
 
 TEST(ApplicationTests, InitializesSessionWithoutRenderSurface)

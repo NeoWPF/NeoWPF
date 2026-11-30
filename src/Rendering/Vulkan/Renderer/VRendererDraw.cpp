@@ -107,7 +107,7 @@ void VulkanRendering::Execute(const NeoWPF::Rendering::RenderSurface& surface,
                               double scaleFactor)
 {
     std::lock_guard<std::recursive_mutex> renderLock(m_renderMutex);
-    auto* context = FindWindowContext(surface.nativeWindowHandle);
+    auto* context = FindWindowContext(surface.GetKey());
     if (!context || !context->frameActive) {
         static bool loggedInactiveContext = false;
         if (!loggedInactiveContext) {

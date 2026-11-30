@@ -10,7 +10,6 @@
 namespace {
 
 struct WindowFrameState {
-    std::uint64_t generationId = 0;
     std::uint64_t lastCommandHash = 0;
     double lastScaleFactor = 1.0;
     bool hasCommandHash = false;
@@ -22,15 +21,14 @@ struct WindowFrameState {
     bool surfaceCreated = false;
 };
 
-std::unordered_map<void*, WindowFrameState> s_windowStates;
+std::unordered_map<NeoWPF::Rendering::RenderSurfaceKey,
+                   WindowFrameState,
+                   NeoWPF::Rendering::RenderSurfaceKeyHash> s_windowStates;
 
-WindowFrameState& GetWindowFrameState(void* nativeWindowHandle)
+WindowFrameState& GetWindowFrameState(
+    const NeoWPF::Rendering::RenderSurface& surface)
 {
-    if (!nativeWindowHandle) {
-        static WindowFrameState nullState;
-        return nullState;
-    }
-    return s_windowStates[nativeWindowHandle];
+    return s_windowStates[surface.GetKey()];
 }
 
 WindowFrameState* FindWindowFrameState(const NeoWPF::Rendering::RenderSurface& surface) noexcept
@@ -38,8 +36,8 @@ WindowFrameState* FindWindowFrameState(const NeoWPF::Rendering::RenderSurface& s
     if (!surface.IsValid()) {
         return nullptr;
     }
-    const auto state = s_windowStates.find(surface.nativeWindowHandle);
-    if (state == s_windowStates.end() || state->second.generationId != surface.GetGenerationId()) {
+    const auto state = s_windowStates.find(surface.GetKey());
+    if (state == s_windowStates.end()) {
         return nullptr;
     }
     return &state->second;
@@ -213,22 +211,7 @@ bool NeoWPF::Rendering::Renderer_Initialize(const RenderSurface& surface)
             static_cast<unsigned long long>(surface.GetGenerationId()));
         return false;
     }
-    const auto existingState = s_windowStates.find(surface.nativeWindowHandle);
-    if (existingState != s_windowStates.end() &&
-        existingState->second.generationId != surface.GetGenerationId()) {
-        if (existingState->second.surfaceCreated) {
-            NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
-                NeoWPF::Diagnostics::Level::Trace,
-                "[Renderer/Surface] initialize blocked by live prior generation: handle=%p requestedGeneration=%llu existingGeneration=%llu",
-                surface.nativeWindowHandle,
-                static_cast<unsigned long long>(surface.GetGenerationId()),
-                static_cast<unsigned long long>(existingState->second.generationId));
-            return false;
-        }
-        s_windowStates.erase(existingState);
-    }
-    auto& state = GetWindowFrameState(surface.nativeWindowHandle);
-    state.generationId = surface.GetGenerationId();
+    auto& state = GetWindowFrameState(surface);
     if (state.surfaceCreated) {
         NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
             NeoWPF::Diagnostics::Level::Trace,
@@ -282,16 +265,14 @@ void NeoWPF::Rendering::Renderer_DestroySurface(const RenderSurface& surface)
     if (!surfaceDestruction.owns_lock()) {
         return;
     }
-    const auto state = s_windowStates.find(surface.nativeWindowHandle);
-    if (state == s_windowStates.end() || state->second.generationId != surface.GetGenerationId()) {
+    const auto state = s_windowStates.find(surface.GetKey());
+    if (state == s_windowStates.end()) {
         NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
             NeoWPF::Diagnostics::Level::Trace,
-            "[Renderer/Surface] destroy found no matching state: handle=%p generation=%llu stateFound=%d stateGeneration=%llu",
+            "[Renderer/Surface] destroy found no matching state: handle=%p generation=%llu stateFound=%d",
             surface.nativeWindowHandle,
             static_cast<unsigned long long>(surface.GetGenerationId()),
-            state != s_windowStates.end() ? 1 : 0,
-            state != s_windowStates.end()
-                ? static_cast<unsigned long long>(state->second.generationId) : 0ull);
+            state != s_windowStates.end() ? 1 : 0);
         return;
     }
     if (state->second.surfaceCreated) {

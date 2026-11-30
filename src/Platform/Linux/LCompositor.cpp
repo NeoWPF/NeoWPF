@@ -29,7 +29,11 @@ public:
             "Linux display backend unavailable. Set NEOWPF_LINUX_BACKEND=wayland or NEOWPF_LINUX_BACKEND=x11.");
         return nullptr;
     }
-    bool GetNativeWindowInfo(void*, NeoWPF::Contracts::NativeWindowInfo&) const noexcept override { return false; }
+    bool GetNativeWindowInfo(
+        void*, std::uint64_t, NeoWPF::Contracts::NativeWindowInfo&) const noexcept override
+    {
+        return false;
+    }
     bool IsWindowAlive(void*) const noexcept override { return false; }
     void GetWindowSize(void*, unsigned int& width, unsigned int& height) const noexcept override
     {

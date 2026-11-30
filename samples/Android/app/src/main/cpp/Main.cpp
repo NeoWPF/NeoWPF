@@ -3,7 +3,7 @@
 #include <memory>
 #include <string>
 
-int main()
+int NeoWPF::Core::Entry(const NeoWPF::Core::LaunchContext&)
 {
     NeoWPF::Diagnostics::SetGlobalLevel(NeoWPF::Diagnostics::Level::Trace);
     NeoWPF::Diagnostics::SetLevel(NeoWPF::Diagnostics::Category::GridLayout,
@@ -171,6 +171,5 @@ int main()
     auto window = NeoWPF::Core::Application::Current().CreateWindow(windowHost, 800, 480);
 
     const int result = NeoWPF::Core::Application::Run();
-    NeoWPF::Core::Application::Shutdown();
     return result;
 }
