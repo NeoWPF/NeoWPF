@@ -15,7 +15,7 @@ if(BUILD_TESTING AND NOT ANDROID)
     FetchContent_MakeAvailable(googletest)
 
     add_executable(NeoWPF.AutomatedTests
-        tests/Automated/Platform/Android/Host/LifecycleTests.cpp
+        tests/Automated/AndroidLifecycleTests.cpp
         tests/Automated/EntryRunnerTests.cpp
         tests/Automated/ApplicationTests.cpp
         tests/Automated/PlatformRegistryTests.cpp

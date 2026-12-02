@@ -33,6 +33,7 @@ TEST(ApplicationTests, LifecycleHooksRunOncePerLifecycle)
     NeoWPF::Core::Application::Shutdown();
     EXPECT_EQ(application->quitCount, 1);
 
+    NeoWPF::Core::Application::SetCurrent(application);
     NeoWPF::Core::Application::Initialize();
     EXPECT_EQ(application->initializeCount, 2);
 

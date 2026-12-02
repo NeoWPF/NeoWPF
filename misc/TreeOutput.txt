@@ -15,6 +15,9 @@
 │   ├── .gitignore
 │   ├── CMakeLists.txt
 │   ├── CMakePresets.json
+│   ├── artifacts
+│   │   └── Raspy
+│   │       └── Main.xaml.g.naml
 │   ├── include
 │   │   └── NeoCM
 │   │       ├── Core
@@ -31,6 +34,8 @@
 │   │       └── Utils
 │   │           ├── Logger.h
 │   │           └── StringUtils.h
+│   ├── scripts
+│   │   └── compile_raspy_xaml.py
 │   ├── src
 │   │   ├── Core
 │   │   │   ├── CommandParser.cpp
@@ -180,7 +185,6 @@
 │   ├── CMakeLists.txt
 │   ├── CMakePresets.json
 │   ├── LICENSE
-│   ├── READTHIS.md
 │   ├── include
 │   │   └── NeoPM
 │   │       ├── Contracts
@@ -238,10 +242,6 @@
 │   │           ├── Startup.h
 │   │           ├── TextEncoding.h
 │   │           └── User.h
-│   ├── private
-│   │   ├── GetFont.py
-│   │   ├── ProjectTooling.py
-│   │   └── RemoveReg.py
 │   ├── src
 │   │   ├── Core
 │   │   │   ├── CommandParser.cpp
@@ -305,8 +305,22 @@
 │   │   ├── SdkLocatorTests.cpp
 │   │   └── XamlCodegenTests.cpp
 │   └── vcpkg.json
+├── NeoWPF.code-workspace
 ├── NeoWPFVersion.txt
 ├── README.md
+├── android
+│   ├── AndroidManifest.xml
+│   ├── build.gradle.kts
+│   └── src
+│       └── main
+│           └── java
+│               └── com
+│                   └── asterin
+│                       └── neowpf
+│                           └── android
+│                               ├── Activity.kt
+│                               ├── Bridge.kt
+│                               └── TextureView.kt
 ├── benchmarks
 │   ├── BenchmarkSupport.cpp
 │   ├── BenchmarkSupport.h
@@ -321,6 +335,7 @@
 │   └── TextBlockBenchmarks.cpp
 ├── docs
 │   ├── ApiRules.md
+│   ├── Architecture.md
 │   ├── CommentFormatting.md
 │   ├── CommentingRules.md
 │   ├── DevelopmentGuidelines.md
@@ -416,14 +431,12 @@
 ├── include
 │   ├── Internal
 │   │   └── NeoWPF
-│   │       ├── Core
-│   │       │   └── Application
-│   │       │       └── EntryRunner.h
 │   │       └── Platform
 │   │           ├── Android
-│   │           │   ├── AActivityHost.h
-│   │           │   ├── AActivityInputQueue.h
-│   │           │   ├── AActivityLifecycle.h
+│   │           │   ├── ABridge.h
+│   │           │   ├── AEnvironment.h
+│   │           │   ├── AHost.h
+│   │           │   ├── AHostLifecycle.h
 │   │           │   ├── APlatform.h
 │   │           │   ├── AWindow.h
 │   │           │   └── AWindowing.h
@@ -468,18 +481,20 @@
 │       │   │   ├── ApplicationInternal.h
 │       │   │   ├── ApplicationTheme.h
 │       │   │   ├── DeviceCategory.h
-│       │   │   ├── Entry.h
 │       │   │   ├── Instance
-│       │   │   ├── LaunchContext.h
-│       │   │   └── Resources
-│       │   │       ├── ApplicationResources.h
-│       │   │       ├── Embedded
-│       │   │       │   └── FallbackFont.h
-│       │   │       ├── EmbeddedResourceProvider.h
-│       │   │       ├── ExternalFileResourceProvider.h
-│       │   │       ├── IResourceProvider.h
-│       │   │       ├── ResourceKey.h
-│       │   │       └── ResourceManager.h
+│       │   │   ├── Resources
+│       │   │   │   ├── ApplicationResources.h
+│       │   │   │   ├── Embedded
+│       │   │   │   │   └── FallbackFont.h
+│       │   │   │   ├── EmbeddedResourceProvider.h
+│       │   │   │   ├── ExternalFileResourceProvider.h
+│       │   │   │   ├── IResourceProvider.h
+│       │   │   │   ├── ResourceKey.h
+│       │   │   │   └── ResourceManager.h
+│       │   │   └── Startup
+│       │   │       ├── Entry.h
+│       │   │       ├── EntryRunner.h
+│       │   │       └── LaunchContext.h
 │       │   ├── Events
 │       │   │   ├── Event.h
 │       │   │   └── Notification.h
@@ -532,25 +547,6 @@
 │       │   ├── Input.h
 │       │   ├── InputManager.h
 │       │   └── Keyboard.h
-│       ├── Media
-│       │   ├── Audio
-│       │   │   ├── IAudioBackend.h
-│       │   │   └── IAudioMixer.h
-│       │   ├── Backends
-│       │   │   ├── Audio
-│       │   │   │   └── LuAudio
-│       │   │   │       ├── LABackend.h
-│       │   │   │       ├── LAMixer.h
-│       │   │   │       ├── LAResult.h
-│       │   │   │       └── LASource.h
-│       │   │   └── IMediaBackend.h
-│       │   ├── Core
-│       │   │   ├── MediaError.h
-│       │   │   ├── MediaManager.h
-│       │   │   ├── MediaSource.h
-│       │   │   └── MediaState.h
-│       │   ├── Media.h
-│       │   └── MediaPlayer.h
 │       ├── NeoWPF.h
 │       ├── Platform
 │       │   ├── Capabilities.h
@@ -780,6 +776,7 @@
 ├── misc
 │   ├── GitTree.txt
 │   └── TreeOutput.txt
+├── out.txt
 ├── samples
 │   ├── Android
 │   │   ├── .kotlin
@@ -840,6 +837,7 @@
 │   ├── GenerateDocIndex.py
 │   ├── Git.py
 │   ├── GitDirTree.py
+│   ├── IncludeMarker.py
 │   ├── InstallDroidApp.py
 │   ├── Logcat.py
 │   ├── PackNeoWPF.py
@@ -906,30 +904,19 @@
 │   │   ├── InputHitTest.cpp
 │   │   ├── InputManager.cpp
 │   │   └── InputRouting.cpp
-│   ├── Media
-│   │   ├── Backends
-│   │   │   └── Audio
-│   │   │       └── LuAudio
-│   │   │           ├── LABackend.cpp
-│   │   │           ├── LAMixer.cpp
-│   │   │           ├── LAResult.cpp
-│   │   │           └── LASource.cpp
-│   │   └── Core
-│   │       ├── MediaManager.cpp
-│   │       └── MediaPlayer.cpp
 │   ├── NeoNaml
 │   │   └── NamlArtifact.cpp
 │   ├── Platform
 │   │   ├── Android
 │   │   │   ├── App
-│   │   │   │   ├── AActivityLifecycle.cpp
-│   │   │   │   ├── ANativeActivity.cpp
+│   │   │   │   ├── AHost.cpp
+│   │   │   │   ├── AHostLifecycle.cpp
 │   │   │   │   └── APlatform.cpp
+│   │   │   ├── Jni
+│   │   │   │   ├── ABridge.cpp
+│   │   │   │   └── AEnvironment.cpp
 │   │   │   └── Window
 │   │   │       ├── AWindow.cpp
-│   │   │       ├── AWindowInput.cpp
-│   │   │       ├── AWindowKeyInput.cpp
-│   │   │       ├── AWindowPointerInput.cpp
 │   │   │       └── AWindowing.cpp
 │   │   ├── Capabilities.cpp
 │   │   ├── CurlHttp.cpp
@@ -1256,7 +1243,7 @@
 ├── tests
 │   ├── .DontPutTestsInRoot
 │   ├── Automated
-│   │   ├── AndroidNativeActivityTests.cpp
+│   │   ├── AndroidLifecycleTests.cpp
 │   │   ├── ApplicationHostTests.cpp
 │   │   ├── ApplicationResourcesTests.cpp
 │   │   ├── ApplicationStorageTests.cpp
@@ -1348,24 +1335,23 @@
 │   │   └── SecondaryDependency
 │   │       ├── Calculator.cs
 │   │       └── SecondaryDependency.csproj
-│   ├── Manual
-│   │   ├── Designing
-│   │   │   └── index.html
-│   │   ├── StressTest
-│   │   │   ├── BadGridUsage.cpp
-│   │   │   └── MultiWindowSpam.cpp
-│   │   └── UI
-│   │       ├── ButtonStyling.cpp
-│   │       ├── ChatApp.cpp
-│   │       ├── Internal
-│   │       │   ├── ArcPrimitivePreview.cpp
-│   │       │   ├── CMakeLists.txt
-│   │       │   └── CMakePresets.json
-│   │       ├── LayoutMix.cpp
-│   │       ├── TextBoxStyling.cpp
-│   │       ├── TextPositioning.cpp
-│   │       └── Triggers.cpp
-│   └── Tests.cmake
+│   └── Manual
+│       ├── Designing
+│       │   └── index.html
+│       ├── StressTest
+│       │   ├── BadGridUsage.cpp
+│       │   └── MultiWindowSpam.cpp
+│       └── UI
+│           ├── ButtonStyling.cpp
+│           ├── ChatApp.cpp
+│           ├── Internal
+│           │   ├── ArcPrimitivePreview.cpp
+│           │   ├── CMakeLists.txt
+│           │   └── CMakePresets.json
+│           ├── LayoutMix.cpp
+│           ├── TextBoxStyling.cpp
+│           ├── TextPositioning.cpp
+│           └── Triggers.cpp
 ├── triplets
 │   └── arm64-android.cmake
 └── vcpkg.json
