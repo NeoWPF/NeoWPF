@@ -7,28 +7,24 @@
 #include <NeoPM/Utils/Logger.h>
 #include <NeoPM/Utils/NamedMutex.h>
 #include <NeoPM/Utils/Process.h>
+#include <Winux/Winux.h>
 
 #include <chrono>
 #include <algorithm>
-#include <cstdint>
 #include <filesystem>
 #include <map>
+#include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace NeoPM::Core::Daemon {
     namespace {
-        struct FileState {
-            std::filesystem::file_time_type modified;
-            std::uintmax_t size = 0;
-
-            bool operator==(const FileState& other) const {
-                return modified == other.modified && size == other.size;
-            }
+        struct ProjectWatcher {
+            RegisteredProject project;
+            std::unique_ptr<Winux::PolledFileWatcher> watcher;
         };
-
-        using ProjectState = std::map<std::filesystem::path, FileState>;
 
         std::vector<Resources::XamlResourceEntry> DiscoverXamlFiles(
             const std::filesystem::path& projectRoot) {
@@ -77,77 +73,84 @@ namespace NeoPM::Core::Daemon {
             }
         }
 
-        ProjectState CaptureState(const RegisteredProject& project) {
-            ProjectState state;
-            std::error_code error;
-
-            if (std::filesystem::exists(project.manifestPath, error)) {
-                state.emplace(
-                    project.manifestPath,
-                    FileState{
-                        std::filesystem::last_write_time(project.manifestPath, error),
-                        std::filesystem::file_size(project.manifestPath, error)
-                    }
-                );
-            }
-
-            if (std::filesystem::is_directory(project.assetRoot, error)) {
-                for (std::filesystem::recursive_directory_iterator iterator(project.assetRoot, error), end;
-                     iterator != end && !error;
-                     iterator.increment(error)) {
-                    if (!iterator->is_regular_file(error)) {
-                        continue;
-                    }
-
-                    auto path = iterator->path();
-                    state.emplace(
-                        path,
-                        FileState{
-                            std::filesystem::last_write_time(path, error),
-                            std::filesystem::file_size(path, error)
-                        }
-                    );
-                }
-            }
-
-            error.clear();
-            for (std::filesystem::recursive_directory_iterator iterator(
-                     project.projectRoot,
-                     std::filesystem::directory_options::skip_permission_denied,
-                     error), end;
-                 iterator != end && !error;
-                 iterator.increment(error)) {
-                if (iterator->is_directory(error)) {
-                    continue;
-                }
-                if (iterator->is_regular_file(error) && iterator->path().extension() == ".xaml") {
-                    auto path = iterator->path();
-                    state.emplace(
-                        path,
-                        FileState{
-                            std::filesystem::last_write_time(path, error),
-                            std::filesystem::file_size(path, error)
-                        }
-                    );
-                }
-            }
-
-            return state;
+        std::filesystem::path Normalize(const std::filesystem::path& path) {
+            return path.lexically_normal();
         }
 
-        bool HasChanged(const ProjectState& previous, const ProjectState& current) {
-            if (previous.size() != current.size()) {
+        bool IsSameOrWithin(
+            const std::filesystem::path& root,
+            const std::filesystem::path& path) {
+            if (path == root) {
                 return true;
             }
 
-            for (const auto& [path, state] : current) {
-                auto previousFile = previous.find(path);
-                if (previousFile == previous.end() || !(previousFile->second == state)) {
-                    return true;
+            const auto relative = path.lexically_relative(root);
+            return !relative.empty() && !relative.is_absolute() &&
+                *relative.begin() != "..";
+        }
+
+        bool IsRelevantPath(
+            const RegisteredProject& project,
+            const std::filesystem::path& path) {
+            const auto normalizedPath = Normalize(path);
+            return normalizedPath == Normalize(project.manifestPath) ||
+                normalizedPath.extension() == ".xaml" ||
+                IsSameOrWithin(Normalize(project.assetRoot), normalizedPath);
+        }
+
+        bool IsRelevantEvent(
+            const RegisteredProject& project,
+            const Winux::FileEvent& event) {
+            if (event.Kind == Winux::FileEventKind::Overflow) {
+                return true;
+            }
+
+            if (IsRelevantPath(project, event.Path) ||
+                (!event.OldPath.empty() && IsRelevantPath(project, event.OldPath))) {
+                return true;
+            }
+
+            if (event.IsDirectory.value_or(false)) {
+                return true;
+            }
+            return false;
+        }
+
+        void Synchronize(const RegisteredProject& project);
+
+        bool AddProjectWatcher(
+            const RegisteredProject& project,
+            std::map<std::filesystem::path, ProjectWatcher>& watchers) {
+            auto options = Winux::WatchOptions{};
+            options.Recursive = true;
+
+            auto result = Winux::Get<Winux::FileSystem>().Watch(
+                project.projectRoot,
+                options);
+            if (result.Failed()) {
+                Utils::Logger::Instance().Error(
+                    "DaemonCommand",
+                    "Failed to watch project directory " + project.projectRoot.string() +
+                        ": " + result.Message());
+                return false;
+            }
+
+            auto watcher = std::move(result).Value();
+            const auto coverage = watcher->Coverage();
+            if (!coverage.Complete) {
+                for (const auto& skipped : coverage.Skipped) {
+                    Utils::Logger::Instance().Warning(
+                        "DaemonCommand",
+                        "Project watcher skipped " + skipped.Path.string() +
+                            ": " + skipped.Reason);
                 }
             }
 
-            return false;
+            watchers.emplace(
+                Normalize(project.projectRoot),
+                ProjectWatcher{project, std::move(watcher)});
+            Synchronize(project);
+            return true;
         }
 
         void Synchronize(const RegisteredProject& project) {
@@ -217,24 +220,93 @@ namespace NeoPM::Core::Daemon {
         auto projects = ProjectRegistry::Load();
         logger.Info("DaemonCommand", "NeoPM daemon started with " + std::to_string(projects.size()) + " registered project(s)");
 
-        std::map<std::filesystem::path, ProjectState> states;
+        std::map<std::filesystem::path, ProjectWatcher> watchers;
         for (const auto& project : projects) {
-            Synchronize(project);
-            states.emplace(project.projectRoot, CaptureState(project));
+            if (!AddProjectWatcher(project, watchers)) {
+                return 1;
+            }
         }
 
         while (true) {
             projects = ProjectRegistry::Load();
+
+            std::set<std::filesystem::path> registeredProjects;
             for (const auto& project : projects) {
-                auto currentState = CaptureState(project);
-                auto previousState = states.find(project.projectRoot);
-                if (previousState == states.end() || HasChanged(previousState->second, currentState)) {
-                    Synchronize(project);
-                    states[project.projectRoot] = CaptureState(project);
+                const auto root = Normalize(project.projectRoot);
+                registeredProjects.emplace(root);
+
+                auto existingWatcher = watchers.find(root);
+                if (existingWatcher == watchers.end()) {
+                    if (!AddProjectWatcher(project, watchers)) {
+                        return 1;
+                    }
+                }
+                else {
+                    existingWatcher->second.project = project;
                 }
             }
 
-            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            for (auto watcher = watchers.begin(); watcher != watchers.end();) {
+                if (!registeredProjects.contains(watcher->first)) {
+                    watcher = watchers.erase(watcher);
+                }
+                else {
+                    ++watcher;
+                }
+            }
+
+            if (watchers.empty()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(500));
+                continue;
+            }
+
+            bool waitForEvents = true;
+            for (auto& [root, projectWatcher] : watchers) {
+                auto result = projectWatcher.watcher->Wait(
+                    waitForEvents
+                        ? std::chrono::milliseconds(500)
+                        : std::chrono::milliseconds::zero());
+                waitForEvents = false;
+
+                if (result.Failed()) {
+                    logger.Error(
+                        "DaemonCommand",
+                        "Failed while watching project directory " + root.string() +
+                            ": " + result.Message());
+                    return 1;
+                }
+
+                const auto watcherState = projectWatcher.watcher->State();
+                if (watcherState == Winux::FileWatcherState::RootLost) {
+                    logger.Error(
+                        "DaemonCommand",
+                        "Project directory was lost while watching: " + root.string());
+                    return 1;
+                }
+
+                if (watcherState != Winux::FileWatcherState::Active) {
+                    logger.Error(
+                        "DaemonCommand",
+                        "Project watcher stopped unexpectedly: " + root.string());
+                    return 1;
+                }
+
+                bool changed = false;
+                for (const auto& event : result.Value()) {
+                    if (event.Kind == Winux::FileEventKind::RootLost) {
+                        logger.Error(
+                            "DaemonCommand",
+                            "Project directory was lost while watching: " + root.string());
+                        return 1;
+                    }
+
+                    changed = changed || IsRelevantEvent(projectWatcher.project, event);
+                }
+
+                if (changed) {
+                    Synchronize(projectWatcher.project);
+                }
+            }
         }
 
         return 0;

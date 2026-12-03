@@ -9,7 +9,7 @@ include(FetchContent)
 
 option(NEOPM_USE_LOCAL_WINUX "Use the local sibling Winux project" ON)
 
-set(NEOPM_WINUX_GIT_TAG "main" CACHE STRING
+set(NEOPM_WINUX_GIT_TAG "v1.3.0" CACHE STRING
     "Winux Git tag, branch, or commit to fetch")
 set(WINUX_BUILD_TESTS OFF CACHE BOOL "Build Winux tests" FORCE)
 if(NEOPM_USE_LOCAL_WINUX)
