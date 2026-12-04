@@ -35,30 +35,30 @@ There's a myriad of frameworks out there, and each may have their own reason to 
 
 int main()
 {
-    using namespace NeoWPF::UI;
+    using namespace NeoWPF;
 
-    NeoWPF::Core::Application::Initialize();
+    Application::Initialize();
 
-    auto& app = NeoWPF::Core::Application::Current();
+    auto& app = Application::Current();
     auto window = app.CreateWindow(L"NeoWPF", 800, 600);
 
-    auto root = std::make_shared<Grid>();
-    root->SetBackgroundBrush(std::make_shared<SolidColorBrush>(0xFF1E1E1Eu));
+    Ref<Grid> root = New<Grid>();
+    root->SetBackgroundBrush(New<SolidBrush>(0xFF1E1E1Eu));
 
-    auto panel = std::make_shared<StackPanel>();
+    Ref<StackPanel> panel = New<StackPanel>();
     panel->SetSpacing(16);
     panel->SetHorizontalAlignment(HorizontalAlignment::Center);
     panel->SetVerticalAlignment(VerticalAlignment::Center);
 
-    auto title = std::make_shared<TextBlock>(L"Hello, NeoWPF");
+    Ref<TextBlock> title = New<TextBlock>(L"Hello, NeoWPF");
     title->SetFontSize(32);
-    title->SetForeground(std::make_shared<SolidColorBrush>(0xFFFFFFFFu));
+    title->SetForeground(New<SolidBrush>(0xFFFFFFFFu));
     panel->AddChild(title);
 
-    auto button = std::make_shared<Button>(L"Click me");
+    Ref<Button> button = New<Button>(L"Click me");
     button->SetWidth(200);
     button->SetHeight(45);
-    button->SetBackgroundBrush(std::make_shared<SolidColorBrush>(0xFF4F86C6u));
+    button->SetBackgroundBrush(New<SolidBrush>(0xFF4F86C6u));
     button->Click += []() {
         // click logic
     };
@@ -67,8 +67,8 @@ int main()
     root->AddChild(panel);
     window.SetContent(root);
 
-    auto result = NeoWPF::Core::Application::Run();
-    NeoWPF::Core::Application::Shutdown();
+    auto result = Application::Run();
+    Application::Shutdown();
     return result;
 }
 ```

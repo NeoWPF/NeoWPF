@@ -21,30 +21,32 @@
  * #include <NeoWPF/NeoWPF.h>
  * #include <MyApp/Xaml.h>
  *
- * int NeoWPF::Core::Entry(const NeoWPF::Core::LaunchContext&)
- * {
- *     auto app = std::make_shared<MyApp::App>();
- *     NeoWPF::Core::Application::SetCurrent(app);
- *     NeoWPF::Core::Application::Initialize();
+ * using namespace NeoWPF;
  *
- *     auto& runtimeApp = NeoWPF::Core::Application::Current();
- *     auto mainWindow =
- *         std::make_shared<MyApp::MainWindow>();
+ * int Core::Entry(const Core::LaunchContext&)
+ * {
+ *     Ref<MyApp::App> app = New<MyApp::App>();
+ *     Application::SetCurrent(app);
+ *     Application::Initialize();
+ *
+ *     auto& runtimeApp = Application::Current();
+ *     Ref<MyApp::MainWindow> mainWindow =
+ *         New<MyApp::MainWindow>();
  *
  *     runtimeApp.CreateWindow(mainWindow, 900, 680);
  *
- *     return NeoWPF::Core::Application::Run();
+ *     return Application::Run();
  * }
  *
  * CONTROLS
  *
- * auto button = New<NeoWPF::Button>(L"Click me");
+ * Ref<Button> button = New<Button>(L"Click me");
  * button->SetPadding(8);
  * button->Click += []() {
  *     // Handle the click.
  * };
  *
- * auto label = New<NeoWPF::TextBlock>(L"Hello!");
+ * Ref<TextBlock> label = New<TextBlock>(L"Hello!");
  * label->SetFontSize(18);
  *
  * RESOURCES
@@ -280,6 +282,12 @@ namespace NeoWPF {
     using UI::TextBox;
 
     using UI::Image;
+
+    using UI::HorizontalAlignment;
+
+    using UI::VerticalAlignment;
+
+    using UI::SolidBrush;
 
     namespace Locales {
         using Platform::WideToUtf8;
