@@ -12,6 +12,7 @@
 #include <NeoWPF/Rendering/Renderer.h>
 
 #if !defined(_WIN32)
+#include <NeoWPF/Rendering/Vulkan/SurfaceGate.h>
 #include <NeoWPF/Rendering/Vulkan/SurfaceAlpha.h>
 #include <NeoWPF/Rendering/Vulkan/VulkanRendering.h>
 #endif
@@ -75,6 +76,17 @@ TEST(RenderCommandTests, StoresOnlyOnePayload)
     EXPECT_LT(sizeof(Command), oldInlinePayloadSize);
 }
 
+TEST(RendererSurfaceRetirementTests, RejectsUnknownSurfaceGeneration)
+{
+    int handle = 0;
+    const NeoWPF::Rendering::RenderSurface surface{&handle};
+
+    const auto result = NeoWPF::Rendering::Renderer_DestroySurface(surface);
+
+    EXPECT_TRUE(result.Fail());
+    EXPECT_TRUE(surface.IsValid());
+}
+
 TEST(RenderCommandTests, ClipsRectangleAndReportsVisibleIntersection)
 {
     const NeoWPF::Rendering::ClipRect clip{10.0f, 20.0f, 30.0f, 40.0f, true};
@@ -132,7 +144,7 @@ TEST(WindowRenderLifecycleTests, CreatesTwoIndependentWindowsAndBindsEachRenderT
     NeoWPF::Rendering::Renderer_Execute(rightSurface, rightCommands);
     NeoWPF::Rendering::Renderer_Present(rightSurface);
 
-    NeoWPF::Rendering::Renderer_DestroySurface(rightSurface);
+    ASSERT_TRUE(NeoWPF::Rendering::Renderer_DestroySurface(rightSurface).Success());
     ASSERT_TRUE(NeoWPF::Rendering::Renderer_IsInitialized());
     EXPECT_FALSE(NeoWPF::Rendering::Renderer_Initialize(rightSurface));
     const NeoWPF::Rendering::RenderSurface recreatedRightSurface{rightWindow.Handle()};
@@ -144,7 +156,7 @@ TEST(WindowRenderLifecycleTests, CreatesTwoIndependentWindowsAndBindsEachRenderT
     NeoWPF::Rendering::Renderer_Execute(recreatedRightSurface, rightCommands);
     NeoWPF::Rendering::Renderer_Present(recreatedRightSurface);
 
-    NeoWPF::Rendering::Renderer_Shutdown();
+    ASSERT_TRUE(NeoWPF::Rendering::Renderer_Shutdown().Success());
     NeoWPF::Core::Application::Shutdown();
 }
 
@@ -195,13 +207,41 @@ TEST(VulkanRenderingTests, PremultipliesOnlyTransparentClearColors)
     EXPECT_FLOAT_EQ(opaque[3], 128.0f / 255.0f);
 }
 
+TEST(VulkanRenderingTests, GatesCreationByNativeWindowAndGeneration)
+{
+    using Gate = NeoWPF::Rendering::Vulkan::SurfaceGate;
+
+    Gate gate;
+    int nativeWindow = 0;
+    int secondNativeWindow = 0;
+
+    EXPECT_EQ(gate.GetState(&nativeWindow, 1), Gate::State::NotCreated);
+    ASSERT_TRUE(gate.BeginCreation(&nativeWindow, 1));
+    EXPECT_EQ(gate.GetState(&nativeWindow, 1), Gate::State::CreationPending);
+    EXPECT_FALSE(gate.BeginCreation(&nativeWindow, 1));
+    EXPECT_FALSE(gate.BeginCreation(&nativeWindow, 2));
+    EXPECT_TRUE(gate.BeginCreation(&secondNativeWindow, 1));
+
+    EXPECT_FALSE(gate.MarkCreated(&nativeWindow, 2));
+    EXPECT_TRUE(gate.MarkCreated(&nativeWindow, 1));
+    EXPECT_EQ(gate.GetState(&nativeWindow, 1), Gate::State::Created);
+    EXPECT_FALSE(gate.MarkNotCreated(&nativeWindow, 2));
+    EXPECT_TRUE(gate.MarkNotCreated(&nativeWindow, 1));
+    EXPECT_EQ(gate.GetState(&nativeWindow, 1), Gate::State::NotCreated);
+
+    ASSERT_TRUE(gate.BeginCreation(&nativeWindow, 2));
+    EXPECT_TRUE(gate.MarkCreated(&nativeWindow, 2));
+    EXPECT_EQ(gate.GetState(&nativeWindow, 2), Gate::State::Created);
+}
+
 TEST(VulkanRenderingTests, RejectsMissingSurfaceDuringDeviceInitialization)
 {
     NeoWPF::Rendering::Vulkan::VulkanRendering rendering;
 
     EXPECT_FALSE(rendering.InitializeDevice(NeoWPF::Rendering::RenderSurface{}));
     EXPECT_FALSE(rendering.CreateSurface(NeoWPF::Rendering::RenderSurface{}));
-    rendering.DestroySurface(NeoWPF::Rendering::RenderSurface{});
+    EXPECT_TRUE(
+        rendering.DestroySurface(NeoWPF::Rendering::RenderSurface{}).Fail());
     EXPECT_FALSE(rendering.IsInitialized());
 }
 
@@ -209,8 +249,8 @@ TEST(VulkanRenderingTests, ShutdownIsIdempotentBeforeInitialization)
 {
     NeoWPF::Rendering::Vulkan::VulkanRendering rendering;
 
-    rendering.ShutdownDevice();
-    rendering.ShutdownDevice();
+    EXPECT_TRUE(rendering.ShutdownDevice().Success());
+    EXPECT_TRUE(rendering.ShutdownDevice().Success());
 
     EXPECT_FALSE(rendering.IsInitialized());
 }

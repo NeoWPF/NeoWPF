@@ -33,7 +33,7 @@ There's a myriad of frameworks out there, and each may have their own reason to 
 /  NeoWPF.h includes all of the stuff you need, do not include internal header files.
 */
 
-int main()
+int Core::Entry(const Core::LaunchContext&)
 {
     using namespace NeoWPF;
 

@@ -12,6 +12,7 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 #pragma once
 
 #include <NeoWPF/Contracts/IRendering.h>
+#include <NeoWPF/Rendering/Vulkan/SurfaceGate.h>
 
 #include <vulkan/vulkan.h>
 
@@ -27,8 +28,9 @@ class VulkanRendering final : public NeoWPF::Contracts::IRendering {
 public:
     bool InitializeDevice(const NeoWPF::Rendering::RenderSurface& surface) override;
     bool CreateSurface(const NeoWPF::Rendering::RenderSurface& surface) override;
-    void DestroySurface(const NeoWPF::Rendering::RenderSurface& surface) noexcept override;
-    void ShutdownDevice() noexcept override;
+    NeoWPF::Result<void> DestroySurface(
+        const NeoWPF::Rendering::RenderSurface& surface) override;
+    NeoWPF::Result<void> ShutdownDevice() override;
     bool IsInitialized() const noexcept override;
     void Resize(const NeoWPF::Rendering::RenderSurface& surface,
                 unsigned int width, unsigned int height) noexcept override;
@@ -160,6 +162,7 @@ private:
     std::unordered_map<NeoWPF::Rendering::RenderSurfaceKey,
                        std::shared_ptr<WindowContext>,
                        NeoWPF::Rendering::RenderSurfaceKeyHash> m_windowContexts;
+    SurfaceGate m_surfaceCreationGate;
     mutable std::mutex m_windowContextsMutex;
     bool m_initialized = false;
 };

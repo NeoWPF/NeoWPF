@@ -135,26 +135,67 @@ bool AHost::SurfaceChanged(
         return false;
     }
 
-    windowing->QueueSurfaceAvailable(
+    bool insertedLease = false;
+    try {
+        std::lock_guard<std::mutex> lock(m_surfaceLeasesMutex);
+        insertedLease =
+            m_surfaceLeases.insert(surfaceLeaseId).second;
+    } catch (const std::exception& exception) {
+        ANativeWindow_release(nativeWindow);
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android surface lease tracking failed: %s", exception.what());
+        return false;
+    } catch (...) {
+        ANativeWindow_release(nativeWindow);
+        NeoWPF::Diagnostics::Catastrophic(
+            "Android surface lease tracking failed");
+        return false;
+    }
+
+    if (!insertedLease) {
+        ANativeWindow_release(nativeWindow);
+        return windowing->QueueSurfaceResized(
+            static_cast<std::uint64_t>(surfaceLeaseId),
+            width > 0 ? static_cast<unsigned int>(width) : 0u,
+            height > 0 ? static_cast<unsigned int>(height) : 0u);
+    }
+
+    const bool queued = windowing->QueueSurfaceAvailable(
         nativeWindow,
+        m_handle,
         static_cast<std::uint64_t>(surfaceLeaseId),
         width > 0 ? static_cast<unsigned int>(width) : 0u,
         height > 0 ? static_cast<unsigned int>(height) : 0u);
-    return true;
+    if (!queued) {
+        std::lock_guard<std::mutex> lock(m_surfaceLeasesMutex);
+        m_surfaceLeases.erase(surfaceLeaseId);
+    }
+    return queued;
 }
 
-void AHost::SurfaceDestroyed(jlong surfaceLeaseId) noexcept
+bool AHost::SurfaceDestroyed(jlong surfaceLeaseId) noexcept
 {
     if (surfaceLeaseId <= 0) {
         NeoWPF::Diagnostics::LogWarn(
             "Rejected Android surface-destroy callback with invalid lease %lld",
             static_cast<long long>(surfaceLeaseId));
-        return;
+        return false;
     }
     if (auto* const windowing = CurrentAndroidWindowing()) {
-        windowing->QueueSurfaceDestroyed(
+        return windowing->QueueSurfaceDestroyed(
             static_cast<std::uint64_t>(surfaceLeaseId));
     }
+    return false;
+}
+
+bool AHost::SurfaceLeaseReleased(jlong surfaceLeaseId) noexcept
+{
+    if (surfaceLeaseId <= 0) {
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(m_surfaceLeasesMutex);
+    return m_surfaceLeases.erase(surfaceLeaseId) != 0;
 }
 
 void AHost::DensityChanged(int densityDpi) noexcept

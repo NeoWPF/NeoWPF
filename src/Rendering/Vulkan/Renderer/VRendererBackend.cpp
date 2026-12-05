@@ -186,7 +186,12 @@ bool VulkanRendering::InitializeDevice(const NeoWPF::Rendering::RenderSurface& s
         if (compatibilitySurface != VK_NULL_HANDLE) {
             vkDestroySurfaceKHR(m_instance, compatibilitySurface, nullptr);
         }
-        ShutdownDevice();
+        const auto shutdownResult = ShutdownDevice();
+        if (shutdownResult.Fail()) {
+            NeoWPF::Diagnostics::Catastrophic(
+                "[Vulkan] Initialization cleanup failed: %s",
+                shutdownResult.Error().c_str());
+        }
         return false;
     }
 
@@ -194,7 +199,12 @@ bool VulkanRendering::InitializeDevice(const NeoWPF::Rendering::RenderSurface& s
         if (compatibilitySurface != VK_NULL_HANDLE) {
             vkDestroySurfaceKHR(m_instance, compatibilitySurface, nullptr);
         }
-        ShutdownDevice();
+        const auto shutdownResult = ShutdownDevice();
+        if (shutdownResult.Fail()) {
+            NeoWPF::Diagnostics::Catastrophic(
+                "[Vulkan] Initialization cleanup failed: %s",
+                shutdownResult.Error().c_str());
+        }
         return false;
     }
     vkDestroySurfaceKHR(m_instance, compatibilitySurface, nullptr);
@@ -230,6 +240,31 @@ bool VulkanRendering::CreateSurface(const NeoWPF::Rendering::RenderSurface& surf
             return true;
         }
     }
+    const auto generation = surface.GetGenerationId();
+    if (!m_surfaceCreationGate.BeginCreation(surface.nativeWindowHandle, generation)) {
+        const auto state = m_surfaceCreationGate.GetState(
+            surface.nativeWindowHandle, generation);
+        NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
+            NeoWPF::Diagnostics::Level::Trace,
+            "[Vulkan/Surface] create rejected by native-window gate: handle=%p generation=%llu state=%d",
+            surface.nativeWindowHandle,
+            static_cast<unsigned long long>(generation),
+            static_cast<int>(state));
+        return false;
+    }
+    struct CreationStateGuard {
+        SurfaceGate& gate;
+        void* nativeWindowHandle;
+        std::uint64_t generation;
+        bool completed = false;
+
+        ~CreationStateGuard()
+        {
+            if (!completed) {
+                gate.MarkNotCreated(nativeWindowHandle, generation);
+            }
+        }
+    } creationStateGuard{m_surfaceCreationGate, surface.nativeWindowHandle, generation};
 
     NeoWPF::Contracts::NativeWindowInfo windowInfo;
     auto* platform = NeoWPF::Platform::CurrentPlatform();
@@ -282,58 +317,113 @@ bool VulkanRendering::CreateSurface(const NeoWPF::Rendering::RenderSurface& surf
         static_cast<int>(context->swapchainFormat), context->swapchainImages.size(),
         context->framebuffers.size(), context->commandBuffers.size(),
         context->commandPool != VK_NULL_HANDLE ? 1 : 0, context->transparent ? 1 : 0);
-    std::lock_guard<std::mutex> lock(m_windowContextsMutex);
-    m_windowContexts.emplace(surface.GetKey(), std::move(context));
+    bool contextInserted = false;
+    {
+        std::lock_guard<std::mutex> lock(m_windowContextsMutex);
+        contextInserted = m_windowContexts.emplace(surface.GetKey(), context).second;
+    }
+    if (!contextInserted) {
+        DestroySwapchainResources(*context);
+        vkDestroySurfaceKHR(m_instance, context->surface, nullptr);
+        context->surface = VK_NULL_HANDLE;
+        context->nativeWindowLifetimeToken.reset();
+        return false;
+    }
+    if (!m_surfaceCreationGate.MarkCreated(surface.nativeWindowHandle, generation)) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "[Vulkan] Native-window surface gate lost a pending generation");
+        {
+            std::lock_guard<std::mutex> lock(m_windowContextsMutex);
+            const auto iterator = m_windowContexts.find(surface.GetKey());
+            if (iterator != m_windowContexts.end() && iterator->second == context) {
+                m_windowContexts.erase(iterator);
+            }
+        }
+        DestroySwapchainResources(*context);
+        vkDestroySurfaceKHR(m_instance, context->surface, nullptr);
+        context->surface = VK_NULL_HANDLE;
+        context->nativeWindowLifetimeToken.reset();
+        return false;
+    }
+    creationStateGuard.completed = true;
     return true;
 }
 
-void VulkanRendering::DestroySurface(const NeoWPF::Rendering::RenderSurface& surface) noexcept
+NeoWPF::Result<void> VulkanRendering::DestroySurface(
+    const NeoWPF::Rendering::RenderSurface& surface)
 {
     std::lock_guard<std::recursive_mutex> renderLock(m_renderMutex);
-    std::shared_ptr<WindowContext> context;
-    {
-        std::lock_guard<std::mutex> lock(m_windowContextsMutex);
-        const auto iterator = m_windowContexts.find(surface.GetKey());
-        if (iterator == m_windowContexts.end()) {
-            return;
-        }
-        context = std::move(iterator->second);
-        m_windowContexts.erase(iterator);
+    if (!surface.nativeWindowHandle || !surface.generation) {
+        return NeoWPF::Fail<std::string>{
+            "Vulkan surface destruction requires a valid generation"};
     }
+
+    std::lock_guard<std::mutex> contextLock(m_windowContextsMutex);
+    const auto iterator = m_windowContexts.find(surface.GetKey());
+    if (iterator == m_windowContexts.end()) {
+        return NeoWPF::Fail<std::string>{
+            "Vulkan renderer has no context for the requested surface generation"};
+    }
+    if (m_surfaceCreationGate.GetState(
+            surface.nativeWindowHandle, surface.GetGenerationId()) !=
+        SurfaceGate::State::Created) {
+        return NeoWPF::Fail<std::string>{
+            "Vulkan native-window gate has no created state for the requested generation"};
+    }
+
+    const auto& context = iterator->second;
+    if (m_device == VK_NULL_HANDLE || m_instance == VK_NULL_HANDLE ||
+        context->surface == VK_NULL_HANDLE) {
+        return NeoWPF::Fail<std::string>{
+            "Vulkan surface context has incomplete device or surface ownership"};
+    }
+
     NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
         NeoWPF::Diagnostics::Level::Trace,
-        "[Vulkan/Surface] context removed: handle=%p generation=%llu extent=%ux%u imageCount=%zu framebufferCount=%zu",
+        "[Vulkan/Surface] destroying context: handle=%p generation=%llu extent=%ux%u imageCount=%zu framebufferCount=%zu",
         surface.nativeWindowHandle,
         static_cast<unsigned long long>(surface.GetGenerationId()),
         context->swapchainExtent.width, context->swapchainExtent.height,
         context->swapchainImages.size(), context->framebuffers.size());
-    if (m_device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(m_device);
+
+    const VkResult idleResult = vkDeviceWaitIdle(m_device);
+    if (idleResult != VK_SUCCESS && idleResult != VK_ERROR_DEVICE_LOST) {
+        return NeoWPF::Fail<std::string>{
+            std::string("Vulkan device did not become idle before surface destruction: ") +
+            VkResultName(idleResult)};
     }
+
     DestroySwapchainResources(*context);
-    if (context->surface != VK_NULL_HANDLE && m_instance != VK_NULL_HANDLE) {
-        vkDestroySurfaceKHR(m_instance, context->surface, nullptr);
-        context->surface = VK_NULL_HANDLE;
+    vkDestroySurfaceKHR(m_instance, context->surface, nullptr);
+    context->surface = VK_NULL_HANDLE;
+    context->nativeWindowLifetimeToken.reset();
+    m_windowContexts.erase(iterator);
+    if (!m_surfaceCreationGate.MarkNotCreated(
+            surface.nativeWindowHandle, surface.GetGenerationId())) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "[Vulkan] Native-window surface gate lost a created generation during destruction");
     }
+    return NeoWPF::Success<void>{};
 }
 
-void VulkanRendering::ShutdownDevice() noexcept
+NeoWPF::Result<void> VulkanRendering::ShutdownDevice()
 {
     std::lock_guard<std::recursive_mutex> renderLock(m_renderMutex);
+    std::lock_guard<std::mutex> contextLock(m_windowContextsMutex);
+    if (!m_windowContexts.empty()) {
+        return NeoWPF::Fail<std::string>{
+            "Vulkan device shutdown rejected while surface contexts remain"};
+    }
+
     if (m_device != VK_NULL_HANDLE) {
-        vkDeviceWaitIdle(m_device);
-    }
-    {
-        std::lock_guard<std::mutex> contextLock(m_windowContextsMutex);
-        for (const auto& [handle, context] : m_windowContexts) {
-            (void)handle;
-            DestroySwapchainResources(*context);
-            if (context->surface != VK_NULL_HANDLE && m_instance != VK_NULL_HANDLE) {
-                vkDestroySurfaceKHR(m_instance, context->surface, nullptr);
-            }
+        const VkResult idleResult = vkDeviceWaitIdle(m_device);
+        if (idleResult != VK_SUCCESS && idleResult != VK_ERROR_DEVICE_LOST) {
+            return NeoWPF::Fail<std::string>{
+                std::string("Vulkan device did not become idle before shutdown: ") +
+                VkResultName(idleResult)};
         }
-        m_windowContexts.clear();
     }
+
     DestroyTextureResources();
     if (m_device != VK_NULL_HANDLE) {
         vkDestroyDevice(m_device, nullptr);
@@ -343,10 +433,9 @@ void VulkanRendering::ShutdownDevice() noexcept
         vkDestroyInstance(m_instance, nullptr);
         m_instance = VK_NULL_HANDLE;
     }
-    std::lock_guard<std::mutex> contextLock(m_windowContextsMutex);
-    m_windowContexts.clear();
     m_physicalDevice = VK_NULL_HANDLE;
     m_initialized = false;
+    return NeoWPF::Success<void>{};
 }
 
 bool VulkanRendering::IsInitialized() const noexcept { return m_initialized; }
@@ -358,7 +447,24 @@ void VulkanRendering::Resize(const NeoWPF::Rendering::RenderSurface& surface,
     auto* context = FindWindowContext(surface.GetKey());
     if (m_initialized && context && width > 0 && height > 0 &&
         (context->swapchainExtent.width != width || context->swapchainExtent.height != height)) {
-        vkDeviceWaitIdle(m_device);
+        if (m_device == VK_NULL_HANDLE) {
+            NeoWPF::Diagnostics::Catastrophic(
+                "[Vulkan] Resize rejected because the device is unavailable");
+            context->frameActive = false;
+            context->swapchainExtent = {};
+            return;
+        }
+
+        const VkResult idleResult = vkDeviceWaitIdle(m_device);
+        if (idleResult != VK_SUCCESS) {
+            NeoWPF::Diagnostics::Catastrophic(
+                "[Vulkan] Resize could not idle the device: %s (%d)",
+                VkResultName(idleResult), static_cast<int>(idleResult));
+            context->frameActive = false;
+            context->swapchainExtent = {};
+            return;
+        }
+
         if (!CreateSwapchainResources(*context, width, height)) {
             NeoWPF::Diagnostics::Catastrophic("[Vulkan] Resize failed: swapchain resources are unavailable");
             context->swapchainExtent = {};

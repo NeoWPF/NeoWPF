@@ -19,8 +19,9 @@ class WRendering final : public NeoWPF::Contracts::IRendering {
 public:
     bool InitializeDevice(const NeoWPF::Rendering::RenderSurface& surface) override;
     bool CreateSurface(const NeoWPF::Rendering::RenderSurface& surface) override;
-    void DestroySurface(const NeoWPF::Rendering::RenderSurface& surface) noexcept override;
-    void ShutdownDevice() noexcept override;
+    NeoWPF::Result<void> DestroySurface(
+        const NeoWPF::Rendering::RenderSurface& surface) override;
+    NeoWPF::Result<void> ShutdownDevice() override;
     bool IsInitialized() const noexcept override;
     void Resize(const NeoWPF::Rendering::RenderSurface& surface,
                 unsigned int width, unsigned int height) noexcept override;

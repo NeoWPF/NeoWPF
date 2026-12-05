@@ -161,7 +161,7 @@ jlong NativeCreate(
         densityDpi);
 }
 
-void NativeSurfaceChanged(
+jboolean NativeSurfaceChanged(
     JNIEnv* environment,
     jclass,
     jlong handle,
@@ -172,26 +172,46 @@ void NativeSurfaceChanged(
 {
     HostCallback callback(handle);
     if (auto* const host = callback.Get()) {
-        host->SurfaceChanged(
-            environment, surfaceLeaseId, surface, width, height);
+        return host->SurfaceChanged(
+                   environment, surfaceLeaseId, surface, width, height)
+            ? JNI_TRUE
+            : JNI_FALSE;
     } else {
         NeoWPF::Diagnostics::LogWarn(
             "Rejected Android surface callback for stale host %lld",
             static_cast<long long>(handle));
     }
+    return JNI_FALSE;
 }
 
-void NativeSurfaceDestroyed(
+jboolean NativeSurfaceDestroyed(
     JNIEnv*, jclass, jlong handle, jlong surfaceLeaseId) noexcept
 {
     HostCallback callback(handle);
     if (auto* const host = callback.Get()) {
-        host->SurfaceDestroyed(surfaceLeaseId);
+        return host->SurfaceDestroyed(surfaceLeaseId) ? JNI_TRUE : JNI_FALSE;
     } else {
         NeoWPF::Diagnostics::LogWarn(
             "Rejected Android surface-destroy callback for stale host %lld",
             static_cast<long long>(handle));
     }
+    return JNI_FALSE;
+}
+
+jboolean NativeSurfaceLeaseReleased(
+    JNIEnv*, jclass, jlong hostId, jlong surfaceLeaseId) noexcept
+{
+    HostCallback callback(hostId);
+    if (auto* const host = callback.Get()) {
+        return host->SurfaceLeaseReleased(surfaceLeaseId)
+            ? JNI_TRUE
+            : JNI_FALSE;
+    }
+
+    NeoWPF::Diagnostics::LogWarn(
+        "Rejected Android surface-release acknowledgement for stale host %lld",
+        static_cast<long long>(hostId));
+    return JNI_FALSE;
 }
 
 void NativeDensityChanged(JNIEnv*, jclass, jlong handle, jint densityDpi) noexcept
@@ -228,13 +248,18 @@ const JNINativeMethod kNativeMethods[] = {
     },
     {
         const_cast<char*>("nativeSurfaceChanged"),
-        const_cast<char*>("(JJLandroid/view/Surface;II)V"),
+        const_cast<char*>("(JJLandroid/view/Surface;II)Z"),
         reinterpret_cast<void*>(&NativeSurfaceChanged),
     },
     {
         const_cast<char*>("nativeSurfaceDestroyed"),
-        const_cast<char*>("(JJ)V"),
+        const_cast<char*>("(JJ)Z"),
         reinterpret_cast<void*>(&NativeSurfaceDestroyed),
+    },
+    {
+        const_cast<char*>("nativeSurfaceLeaseReleased"),
+        const_cast<char*>("(JJ)Z"),
+        reinterpret_cast<void*>(&NativeSurfaceLeaseReleased),
     },
     {
         const_cast<char*>("nativeDensityChanged"),
@@ -278,6 +303,18 @@ jint RegisterBridge(JNIEnv* environment) noexcept
         return JNI_ERR;
     }
 
+    const jmethodID releaseSurfaceLeaseMethod = environment->GetStaticMethodID(
+        bridgeClass, "releaseSurfaceLease", "(JJ)V");
+    if (!releaseSurfaceLeaseMethod || environment->ExceptionCheck()) {
+        environment->ExceptionDescribe();
+        environment->ExceptionClear();
+        environment->DeleteLocalRef(bridgeClass);
+        __android_log_write(
+            ANDROID_LOG_ERROR, "NeoWPF",
+            "Could not resolve NativeBridge.releaseSurfaceLease");
+        return JNI_ERR;
+    }
+
     const jint registrationResult = environment->RegisterNatives(
         bridgeClass,
         const_cast<JNINativeMethod*>(kNativeMethods),
@@ -288,6 +325,15 @@ jint RegisterBridge(JNIEnv* environment) noexcept
         environment->DeleteLocalRef(bridgeClass);
         __android_log_write(
             ANDROID_LOG_ERROR, "NeoWPF", "Could not register NativeBridge methods");
+        return JNI_ERR;
+    }
+
+    if (!AStartJniCommandQueue(
+            environment, bridgeClass, releaseSurfaceLeaseMethod)) {
+        environment->DeleteLocalRef(bridgeClass);
+        __android_log_write(
+            ANDROID_LOG_ERROR, "NeoWPF",
+            "Could not start the Android JNI command channel");
         return JNI_ERR;
     }
 
@@ -318,6 +364,21 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* javaVm, void*)
         ASetJavaVm(nullptr);
     }
     return result;
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* javaVm, void*)
+{
+    using namespace NeoWPF::Platform::Android;
+    JNIEnv* environment = nullptr;
+    if (javaVm &&
+        javaVm->GetEnv(
+            reinterpret_cast<void**>(&environment), JNI_VERSION_1_6) != JNI_OK) {
+        environment = nullptr;
+    }
+
+    AStopJniCommandQueue(environment);
+    ASetFinishActivityMethod(nullptr);
+    ASetJavaVm(nullptr);
 }
 
 namespace NeoWPF::Platform::Android {

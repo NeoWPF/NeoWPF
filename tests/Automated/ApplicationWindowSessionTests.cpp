@@ -267,9 +267,9 @@ TEST(SessionTests, CloseQueuesSurfaceDestroyAfterStartup)
         }
         for (const auto& request : requests) {
             destroyQueued = request->surface.nativeWindowHandle == &handle;
-            NeoWPF::Rendering::Renderer_DestroySurface(request->surface);
             {
                 std::lock_guard<std::mutex> lock(app.windowSessionsMutex);
+                request->result = NeoWPF::Success<void>{};
                 request->completed = true;
             }
             app.surfaceDestroyCondition.notify_all();
@@ -285,6 +285,69 @@ TEST(SessionTests, CloseQueuesSurfaceDestroyAfterStartup)
     }
     app.renderThreadInitialized = wasInitialized;
     app.running = wasRunning;
+    {
+        std::lock_guard<std::mutex> lock(app.renderRequestMutex);
+        app.renderRequested = false;
+    }
+}
+
+TEST(SessionTests, FailedSurfaceDestroyRetainsItsWindowOwner)
+{
+    int handle = 0;
+    SessionGuard session(&handle);
+    auto& app = NeoWPF::Core::GetAppState();
+    bool wasShuttingDown = false;
+    {
+        std::lock_guard<std::mutex> lock(app.windowSessionsMutex);
+        ASSERT_TRUE(app.failedSurfaceDestroy.empty());
+        wasShuttingDown = app.renderThreadShuttingDown;
+        app.renderThreadShuttingDown = false;
+    }
+    const bool wasInitialized = app.renderThreadInitialized.exchange(true);
+    const bool wasRunning = app.running.exchange(true);
+    {
+        std::lock_guard<std::mutex> lock(app.renderRequestMutex);
+        app.renderRequested = false;
+    }
+
+    std::thread renderer([&app] {
+        {
+            std::unique_lock<std::mutex> lock(app.renderRequestMutex);
+            app.renderRequestCondition.wait(lock, [&app] {
+                return app.renderRequested;
+            });
+            app.renderRequested = false;
+        }
+        std::vector<std::shared_ptr<NeoWPF::Core::SurfaceDestroyRequest>> requests;
+        {
+            std::lock_guard<std::mutex> lock(app.windowSessionsMutex);
+            requests.swap(app.pendingSurfaceDestroy);
+        }
+        for (const auto& request : requests) {
+            {
+                std::lock_guard<std::mutex> lock(app.windowSessionsMutex);
+                request->result = NeoWPF::Result<void>{
+                    NeoWPF::Fail<std::string>{"test renderer failure"}};
+                request->completed = true;
+                app.failedSurfaceDestroy.push_back(request);
+            }
+            app.surfaceDestroyCondition.notify_all();
+        }
+    });
+
+    EXPECT_FALSE(NeoWPF::Core::CloseWindow(&handle));
+    renderer.join();
+    {
+        std::lock_guard<std::mutex> lock(app.windowSessionsMutex);
+        EXPECT_EQ(app.failedSurfaceDestroy.size(), 1u);
+        if (!app.failedSurfaceDestroy.empty()) {
+            EXPECT_NE(app.failedSurfaceDestroy.front()->windowHost, nullptr);
+        }
+        app.failedSurfaceDestroy.clear();
+    }
+    app.renderThreadInitialized = wasInitialized;
+    app.running = wasRunning;
+    app.renderThreadShuttingDown = wasShuttingDown;
     {
         std::lock_guard<std::mutex> lock(app.renderRequestMutex);
         app.renderRequested = false;

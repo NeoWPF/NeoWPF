@@ -17,8 +17,10 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 #include <cstddef>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -73,6 +75,9 @@ struct WindowState {
 
 struct SurfaceDestroyRequest {
     NeoWPF::Rendering::RenderSurface surface;
+    std::shared_ptr<NeoWPF::UI::Window> windowHost;
+    std::optional<NeoWPF::Result<void>> result;
+    std::vector<std::function<void(const NeoWPF::Result<void>&)>> completions;
     bool completed = false;
 };
 
@@ -82,6 +87,10 @@ struct AppState {
     std::vector<WindowSession> windowSessions;
     bool hasCreatedWindow = false;
     std::vector<std::shared_ptr<SurfaceDestroyRequest>> pendingSurfaceDestroy;
+    std::vector<std::shared_ptr<SurfaceDestroyRequest>> failedSurfaceDestroy;
+    std::vector<std::function<void(const NeoWPF::Result<void>&)>>
+        renderShutdownCompletions;
+    std::optional<NeoWPF::Result<void>> renderShutdownResult;
     std::atomic<bool> running{false};
     std::atomic<bool> consoleVisible{false};
     std::shared_ptr<NeoWPF::UI::Visual> developerWarningOverlayHost;
@@ -163,7 +172,18 @@ int RunDesktopApp(std::chrono::seconds timeout);
 
     @internal
 */
-bool ReleaseWindowSurface(void* handle, std::uint64_t generationId);
+bool ReleaseWindowSurface(
+    void* handle,
+    std::uint64_t generationId,
+    std::function<void(const NeoWPF::Result<void>&)> completion = {});
+
+/*
+    @summary
+    Queues retirement of every active surface before renderer shutdown.
+
+    @internal
+*/
+void BeginWindowSurfacesShutdown();
 
 /*
     @summary
@@ -197,6 +217,9 @@ bool AttachWindowSurface(
     @internal
 */
 bool CloseWindow(void* handle);
+bool CloseWindowAsync(
+    void* handle,
+    std::function<void(const NeoWPF::Result<void>&)> completion);
 
 /*
     @summary

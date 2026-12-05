@@ -1,4 +1,5 @@
 #include <NeoWPF/UI/Core/Element/Visual.h>
+#include <NeoWPF/UI/Animation/AnimationController.h>
 #include <NeoWPF/Core/Threading/ThreadAffinity.h>
 #include <NeoWPF/Diagnostics/DeveloperWarnings.h>
 #include <NeoWPF/Diagnostics/VisualTreeDumper.h>
@@ -412,6 +413,8 @@ void Visual::SetParent(Visual* parent) noexcept
 
 Visual::~Visual()
 {
+    NeoWPF::UI::StopAnimationsForTarget(this);
+
     {
         std::lock_guard<std::recursive_mutex> lock(m_visualTreeMutex);
         for (auto& child : m_children) {

@@ -38,6 +38,7 @@ DestroyWait QueueDestroyLocked(WindowSession& session)
             if (!wait.waitForShutdown) {
                 wait.request = std::make_shared<SurfaceDestroyRequest>();
                 wait.request->surface = surface;
+                wait.request->windowHost = session.windowHost;
                 App().pendingSurfaceDestroy.push_back(wait.request);
             }
         }
@@ -54,13 +55,26 @@ DestroyWait QueueDestroyLocked(WindowSession& session)
     if (pending != App().pendingSurfaceDestroy.end()) {
         wait.request = *pending;
     } else {
+        const auto failed = std::find_if(
+            App().failedSurfaceDestroy.begin(),
+            App().failedSurfaceDestroy.end(),
+            [&surface](const auto& request) {
+                return request->surface.nativeWindowHandle ==
+                           surface.nativeWindowHandle &&
+                       request->surface.GetGenerationId() ==
+                           surface.GetGenerationId();
+            });
+        if (failed != App().failedSurfaceDestroy.end()) {
+            wait.request = *failed;
+            return wait;
+        }
         wait.waitForShutdown = App().renderThreadInitialized.load() &&
             App().renderThreadShuttingDown;
     }
     return wait;
 }
 
-void WaitDestroy(const DestroyWait& wait)
+NeoWPF::Result<void> WaitDestroy(const DestroyWait& wait)
 {
     if (wait.request) {
         {
@@ -72,23 +86,39 @@ void WaitDestroy(const DestroyWait& wait)
         App().surfaceDestroyCondition.wait(lock, [&wait] {
             return wait.request->completed;
         });
+        if (!wait.request->result) {
+            return NeoWPF::Fail<std::string>{
+                "Surface retirement completed without a renderer result"};
+        }
+        return *wait.request->result;
     } else if (wait.waitForShutdown) {
         std::unique_lock<std::mutex> lock(App().windowSessionsMutex);
         App().surfaceDestroyCondition.wait(lock, [] {
             return !App().renderThreadInitialized.load();
         });
+        if (!App().renderShutdownResult) {
+            return NeoWPF::Fail<std::string>{
+                "Renderer shutdown completed without a result"};
+        }
+        return *App().renderShutdownResult;
     }
+    return NeoWPF::Success<void>{};
 }
 
 }
 
-bool ReleaseWindowSurface(void* handle, std::uint64_t generationId)
+bool ReleaseWindowSurface(
+    void* handle,
+    std::uint64_t generationId,
+    std::function<void(const NeoWPF::Result<void>&)> completion)
 {
     if (!handle || generationId == 0) {
         return false;
     }
 
+    const bool asynchronous = static_cast<bool>(completion);
     DestroyWait wait;
+    std::optional<NeoWPF::Result<void>> completedResult;
     {
         std::lock_guard<std::mutex> lock(App().windowSessionsMutex);
         const auto session = std::find_if(
@@ -113,14 +143,70 @@ bool ReleaseWindowSurface(void* handle, std::uint64_t generationId)
             session->renderSurface.IsValid() ? 1 : 0, session->lifecycle.IsActive() ? 1 : 0,
             App().renderThreadInitialized.load() ? 1 : 0, App().pendingSurfaceDestroy.size());
         wait = QueueDestroyLocked(*session);
+        if (completion) {
+            if (wait.request) {
+                if (wait.request->completed) {
+                    completedResult = wait.request->result
+                        ? *wait.request->result
+                        : NeoWPF::Result<void>{
+                              NeoWPF::Fail<std::string>{
+                                  "Surface retirement completed without a renderer result"}};
+                } else {
+                    wait.request->completions.push_back(std::move(completion));
+                }
+            } else if (wait.waitForShutdown) {
+                App().renderShutdownCompletions.push_back(
+                    std::move(completion));
+            } else {
+                completedResult = NeoWPF::Success<void>{};
+            }
+        }
     }
 
-    WaitDestroy(wait);
+    if (asynchronous && completedResult) {
+        if (completion) {
+            completion(*completedResult);
+        }
+        return completedResult->Success();
+    }
+    if (asynchronous && wait.request) {
+        {
+            std::lock_guard<std::mutex> lock(App().renderRequestMutex);
+            App().renderRequested = true;
+        }
+        App().renderRequestCondition.notify_one();
+        return true;
+    }
+    if (asynchronous && wait.waitForShutdown) {
+        return true;
+    }
+
+    auto result = WaitDestroy(wait);
     NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Application,
         NeoWPF::Diagnostics::Level::Trace,
-        "[Surface] release finished: handle=%p sessionRetained=1",
-        handle);
-    return true;
+        "[Surface] release finished: handle=%p success=%d sessionRetained=1",
+        handle, result.Success() ? 1 : 0);
+    if (result.Fail()) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "Surface generation retirement failed: %s", result.Error().c_str());
+    }
+    return result.Success();
+}
+
+void BeginWindowSurfacesShutdown()
+{
+    {
+        std::lock_guard<std::mutex> lock(App().windowSessionsMutex);
+        for (auto& session : App().windowSessions) {
+            QueueDestroyLocked(session);
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(App().renderRequestMutex);
+        App().renderRequested = true;
+    }
+    App().renderRequestCondition.notify_one();
 }
 
 bool AttachWindowSurface(
@@ -200,13 +286,99 @@ bool CloseWindow(void* handle)
         return false;
     }
 
-    WaitDestroy(destroyWait);
+    auto result = WaitDestroy(destroyWait);
 
     if (windowHost) {
         NeoWPF::Input::InputManager::GetInstance().NotifyVisualTreeReplaced(windowHost.get());
     }
 
     NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Application, NeoWPF::Diagnostics::Level::Info, "CloseWindow");
+
+    if (result.Fail()) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "Window surface retirement failed during close: %s",
+            result.Error().c_str());
+    }
+    return result.Success();
+}
+
+bool CloseWindowAsync(
+    void* handle,
+    std::function<void(const NeoWPF::Result<void>&)> completion)
+{
+    NEO_WPF_ACTION("Application.CloseWindow");
+
+    if (!handle) {
+        return false;
+    }
+
+    std::shared_ptr<NeoWPF::UI::Window> windowHost;
+    DestroyWait destroyWait;
+    std::optional<NeoWPF::Result<void>> completedResult;
+    {
+        std::lock_guard<std::mutex> lock(App().windowSessionsMutex);
+        auto it = std::find_if(
+            App().windowSessions.begin(), App().windowSessions.end(),
+            [handle](const WindowSession& windowSession) {
+                return windowSession.renderSurface.nativeWindowHandle == handle;
+            });
+        if (it == App().windowSessions.end()) {
+            return false;
+        }
+
+        windowHost = it->windowHost;
+        it->lifecycle.Shutdown();
+        destroyWait = QueueDestroyLocked(*it);
+        if (completion) {
+            if (destroyWait.request) {
+                if (destroyWait.request->completed) {
+                    completedResult = destroyWait.request->result
+                        ? *destroyWait.request->result
+                        : NeoWPF::Result<void>{
+                              NeoWPF::Fail<std::string>{
+                                  "Surface retirement completed without a renderer result"}};
+                } else {
+                    destroyWait.request->completions.push_back(
+                        std::move(completion));
+                }
+            } else if (destroyWait.waitForShutdown) {
+                App().renderShutdownCompletions.push_back(
+                    std::move(completion));
+            } else {
+                completedResult = NeoWPF::Success<void>{};
+            }
+        }
+        App().windowSessions.erase(it);
+    }
+
+    if (windowHost) {
+        NeoWPF::Input::InputManager::GetInstance().NotifyVisualTreeReplaced(
+            windowHost.get());
+    }
+
+    NeoWPF::Diagnostics::Log(
+        NeoWPF::Diagnostics::Category::Application,
+        NeoWPF::Diagnostics::Level::Info,
+        "CloseWindow");
+
+    if (completedResult) {
+        if (completion) {
+            completion(*completedResult);
+        }
+        return completedResult->Success();
+    }
+
+    if (destroyWait.request) {
+        {
+            std::lock_guard<std::mutex> lock(App().renderRequestMutex);
+            App().renderRequested = true;
+        }
+        App().renderRequestCondition.notify_one();
+        return true;
+    }
+    if (destroyWait.waitForShutdown) {
+        return true;
+    }
 
     return true;
 }

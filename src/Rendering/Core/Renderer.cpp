@@ -6,10 +6,12 @@
 #include <cstdint>
 #include <cmath>
 #include <unordered_map>
+#include <vector>
 
 namespace {
 
 struct WindowFrameState {
+    NeoWPF::Rendering::RenderSurface surface;
     std::uint64_t lastCommandHash = 0;
     double lastScaleFactor = 1.0;
     bool hasCommandHash = false;
@@ -28,7 +30,9 @@ std::unordered_map<NeoWPF::Rendering::RenderSurfaceKey,
 WindowFrameState& GetWindowFrameState(
     const NeoWPF::Rendering::RenderSurface& surface)
 {
-    return s_windowStates[surface.GetKey()];
+    auto& state = s_windowStates[surface.GetKey()];
+    state.surface = surface;
+    return state;
 }
 
 WindowFrameState* FindWindowFrameState(const NeoWPF::Rendering::RenderSurface& surface) noexcept
@@ -246,54 +250,83 @@ bool NeoWPF::Rendering::Renderer_Initialize(const RenderSurface& surface)
     return state.surfaceCreated;
 }
 
-void NeoWPF::Rendering::Renderer_DestroySurface(const RenderSurface& surface)
+NeoWPF::Result<void> NeoWPF::Rendering::Renderer_DestroySurface(
+    const RenderSurface& surface)
 {
     if (!surface.nativeWindowHandle || !surface.generation) {
-        NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
-            NeoWPF::Diagnostics::Level::Trace,
-            "[Renderer/Surface] destroy ignored: handle=%p generation=%llu generationObject=%d",
-            surface.nativeWindowHandle,
-            static_cast<unsigned long long>(surface.GetGenerationId()), surface.generation ? 1 : 0);
-        return;
+        return NeoWPF::Fail<std::string>{
+            "Renderer surface destruction requires a valid generation"};
     }
+
     NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
         NeoWPF::Diagnostics::Level::Trace,
         "[Renderer/Surface] destroy request: handle=%p generation=%llu valid=%d",
         surface.nativeWindowHandle,
         static_cast<unsigned long long>(surface.GetGenerationId()), surface.IsValid() ? 1 : 0);
+
+    auto state = s_windowStates.find(surface.GetKey());
+    if (state == s_windowStates.end()) {
+        return NeoWPF::Fail<std::string>{
+            "Renderer has no state for the requested surface generation"};
+    }
+
     auto surfaceDestruction = surface.LockForDestruction();
     if (!surfaceDestruction.owns_lock()) {
-        return;
+        return NeoWPF::Fail<std::string>{
+            "Renderer could not acquire exclusive access to the surface generation"};
     }
-    const auto state = s_windowStates.find(surface.GetKey());
+
+    state = s_windowStates.find(surface.GetKey());
     if (state == s_windowStates.end()) {
-        NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
-            NeoWPF::Diagnostics::Level::Trace,
-            "[Renderer/Surface] destroy found no matching state: handle=%p generation=%llu stateFound=%d",
-            surface.nativeWindowHandle,
-            static_cast<unsigned long long>(surface.GetGenerationId()),
-            state != s_windowStates.end() ? 1 : 0);
-        return;
+        return NeoWPF::Fail<std::string>{
+            "Renderer surface state disappeared during destruction"};
     }
+
     if (state->second.surfaceCreated) {
-        if (auto* rendering = CurrentRendering()) {
-            rendering->DestroySurface(surface);
+        auto* const rendering = CurrentRendering();
+        if (!rendering) {
+            return NeoWPF::Fail<std::string>{
+                "Renderer backend is unavailable while destroying a surface"};
+        }
+        auto result = rendering->DestroySurface(surface);
+        if (result.Fail()) {
+            return result;
         }
     }
+
     s_windowStates.erase(state);
     NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Renderer,
         NeoWPF::Diagnostics::Level::Trace,
         "[Renderer/Surface] destroy completed: handle=%p generation=%llu",
         surface.nativeWindowHandle,
         static_cast<unsigned long long>(surface.GetGenerationId()));
+    return NeoWPF::Success<void>{};
 }
 
-void NeoWPF::Rendering::Renderer_Shutdown()
+NeoWPF::Result<void> NeoWPF::Rendering::Renderer_Shutdown()
 {
-    if (auto* rendering = CurrentRendering()) {
-        rendering->ShutdownDevice();
+    std::vector<RenderSurface> surfaces;
+    surfaces.reserve(s_windowStates.size());
+    for (const auto& [key, state] : s_windowStates) {
+        (void)key;
+        surfaces.push_back(state.surface);
     }
-    s_windowStates.clear();
+
+    for (const auto& surface : surfaces) {
+        auto result = Renderer_DestroySurface(surface);
+        if (result.Fail()) {
+            return result;
+        }
+    }
+
+    if (auto* const rendering = CurrentRendering()) {
+        auto result = rendering->ShutdownDevice();
+        if (result.Fail()) {
+            return result;
+        }
+    }
+
+    return NeoWPF::Success<void>{};
 }
 
 void NeoWPF::Rendering::Renderer_Resize(const RenderSurface& surface, unsigned int w, unsigned int h)

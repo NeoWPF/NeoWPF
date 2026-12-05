@@ -19,7 +19,6 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 #include <atomic>
 #include <cstdint>
 #include <deque>
-#include <future>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -245,6 +244,9 @@ public:
         @param nativeWindow
         Acquired native surface reference; ownership transfers to this object.
 
+        @param hostId
+        Process host identifier associated with the lease.
+
         @param surfaceLeaseId
         Java surface lease identifier paired with its destruction callback.
 
@@ -256,9 +258,31 @@ public:
 
         @internal
     */
-    void QueueSurfaceAvailable(ANativeWindow* nativeWindow,
+    bool QueueSurfaceAvailable(ANativeWindow* nativeWindow,
+                               std::int64_t hostId,
                                std::uint64_t surfaceLeaseId,
                                unsigned int width, unsigned int height) noexcept;
+
+    /*
+        @summary
+        Queues a size update for an already registered surface lease.
+
+        @param surfaceLeaseId
+        Java surface lease identifier.
+
+        @param width
+        Surface width in pixels.
+
+        @param height
+        Surface height in pixels.
+
+        @returns
+        True when the resize event was queued.
+
+        @internal
+    */
+    bool QueueSurfaceResized(std::uint64_t surfaceLeaseId,
+                             unsigned int width, unsigned int height) noexcept;
 
     /*
         @summary
@@ -267,9 +291,12 @@ public:
         @param surfaceLeaseId
         Java surface lease identifier.
 
+        @returns
+        True when the retirement event was queued.
+
         @internal
     */
-    void QueueSurfaceDestroyed(std::uint64_t surfaceLeaseId) noexcept;
+    bool QueueSurfaceDestroyed(std::uint64_t surfaceLeaseId) noexcept;
 
     /*
         @summary
@@ -312,16 +339,17 @@ public:
 private:
     enum class EventType {
         SurfaceAvailable,
+        SurfaceResized,
         SurfaceDestroyed,
     };
 
     struct Event {
         EventType type = EventType::SurfaceDestroyed;
         ANativeWindow* nativeWindow = nullptr;
+        std::int64_t hostId = 0;
         std::uint64_t surfaceLeaseId = 0;
         unsigned int width = 0;
         unsigned int height = 0;
-        std::shared_ptr<std::promise<void>> completion;
     };
 
     /*
@@ -354,6 +382,16 @@ private:
     void ProcessSurfaceAvailable(Event& event) noexcept;
     /*
         @summary
+        Applies a size update to the matching current surface lease.
+
+        @internal
+    */
+    void ProcessSurfaceResized(
+        std::uint64_t surfaceLeaseId,
+        unsigned int width,
+        unsigned int height) noexcept;
+    /*
+        @summary
         Releases the current Android surface after rendering stops.
 
         @internal
@@ -366,7 +404,7 @@ private:
         @internal
     */
     void WakeEventPump() noexcept;
-    std::vector<std::unique_ptr<AWindow>> m_windows;
+    std::vector<std::shared_ptr<AWindow>> m_windows;
     std::atomic<bool> m_activityAlive{true};
     std::atomic<int> m_exitCode{0};
     std::atomic<double> m_scaleFactor{0.0};

@@ -43,6 +43,7 @@ void Application::AddLocale(std::shared_ptr<NeoWPF::UI::Localization::LocaleTabl
 
 void Application::Initialize()
 {
+    NeoWPF::UI::ResetAnimations();
     s_shutdown.store(false, std::memory_order_release);
     NEO_WPF_STARTUP_ACTION("Application.Initialize");
     NeoWPF::Core::Threading::ThreadAffinity::RegisterMainThread();
@@ -230,6 +231,7 @@ void Application::Shutdown()
     NeoWPF::Core::ApplicationResources::Resources::Shutdown();
     NeoWPF::Diagnostics::PerformanceMetrics::Shutdown();
     ShutdownApp();
+    NeoWPF::UI::ResetAnimations();
     s_current.reset();
 }
 

@@ -6,8 +6,8 @@ namespace NeoWPF::Rendering::D3D11 {
 
 bool InitializeDevice();
 bool CreateSurface(HWND hwnd);
-void DestroySurface(HWND hwnd) noexcept;
-void ShutdownDevice();
+bool DestroySurface(HWND hwnd) noexcept;
+bool ShutdownDevice();
 void Resize(HWND hwnd, unsigned int width, unsigned int height);
 void BeginFrame(HWND hwnd);
 void Execute(HWND hwnd, const NeoWPF::Rendering::CommandList& commands,
@@ -32,14 +32,26 @@ bool WRendering::CreateSurface(const NeoWPF::Rendering::RenderSurface& surface)
     return NeoWPF::Rendering::D3D11::CreateSurface(static_cast<HWND>(surface.nativeWindowHandle));
 }
 
-void WRendering::DestroySurface(const NeoWPF::Rendering::RenderSurface& surface) noexcept
+NeoWPF::Result<void> WRendering::DestroySurface(
+    const NeoWPF::Rendering::RenderSurface& surface)
 {
-    NeoWPF::Rendering::D3D11::DestroySurface(static_cast<HWND>(surface.nativeWindowHandle));
+    if (!surface.nativeWindowHandle ||
+        !NeoWPF::Rendering::D3D11::DestroySurface(
+            static_cast<HWND>(surface.nativeWindowHandle))) {
+        return NeoWPF::Fail<std::string>{
+            "D3D11 surface generation was not present during destruction"};
+    }
+    return NeoWPF::Success<void>{};
 }
 
-void WRendering::ShutdownDevice() noexcept
+NeoWPF::Result<void> WRendering::ShutdownDevice()
 {
-    NeoWPF::Rendering::D3D11::ShutdownDevice();
+    if (!NeoWPF::Rendering::D3D11::ShutdownDevice()) {
+        return NeoWPF::Fail<std::string>{
+            "D3D11 renderer still owns surface contexts during shutdown"};
+    }
+
+    return NeoWPF::Success<void>{};
 }
 
 bool WRendering::IsInitialized() const noexcept

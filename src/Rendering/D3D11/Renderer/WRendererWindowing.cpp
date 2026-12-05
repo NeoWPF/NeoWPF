@@ -142,28 +142,21 @@ void InitializeRendererWindowing(HWND hwnd)
     }
 }
 
-void ShutdownRendererWindowing()
+bool ShutdownRendererWindowing()
 {
     std::lock_guard<std::mutex> lock(g_windowContextsMutex);
-    for (auto& pair : g_windowContexts) {
-        pair.second->rtv.Reset();
-        pair.second->swapChain.Reset();
-    }
-    g_windowContexts.clear();
+    return g_windowContexts.empty();
 }
 
-void DestroyRendererWindowing(HWND hwnd) noexcept
+bool DestroyRendererWindowing(HWND hwnd) noexcept
 {
-    auto context = FindContext(hwnd);
-    if (!context) {
-        return;
-    }
+    if (!hwnd) return false;
     if (NeoWPF::Rendering::D3D11::g_context) {
         NeoWPF::Rendering::D3D11::g_context->OMSetRenderTargets(0, nullptr, nullptr);
         NeoWPF::Rendering::D3D11::g_context->Flush();
     }
     std::lock_guard<std::mutex> lock(g_windowContextsMutex);
-    g_windowContexts.erase(hwnd);
+    return g_windowContexts.erase(hwnd) == 1;
 }
 
 void ResizeRendererWindowing(HWND hwnd, unsigned int w, unsigned int h)

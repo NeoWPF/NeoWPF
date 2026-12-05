@@ -12,9 +12,11 @@ See LICENSE file in the project root for full license text.
 
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
+#include <unordered_set>
 
 namespace NeoWPF::Platform::Android {
 
@@ -36,6 +38,24 @@ public:
         @summary
         Queues a Java-owned Android surface lease for the application.
 
+        @param environment
+        JNI environment for the current callback.
+
+        @param surfaceLeaseId
+        Java surface lease identifier.
+
+        @param surface
+        Java Surface object.
+
+        @param width
+        Surface width in pixels.
+
+        @param height
+        Surface height in pixels.
+
+        @returns
+        True when the native window reference was queued.
+
         @internal
     */
     bool SurfaceChanged(JNIEnv* environment, jlong surfaceLeaseId, jobject surface,
@@ -44,9 +64,28 @@ public:
         @summary
         Queues retirement of the specified Java-owned surface lease.
 
+        @param surfaceLeaseId
+        Java surface lease identifier.
+
+        @returns
+        True when the retirement event was queued.
+
         @internal
     */
-    void SurfaceDestroyed(jlong surfaceLeaseId) noexcept;
+    bool SurfaceDestroyed(jlong surfaceLeaseId) noexcept;
+    /*
+        @summary
+        Acknowledges release of a Java-owned surface lease.
+
+        @param surfaceLeaseId
+        Java surface lease identifier.
+
+        @returns
+        True when the lease was outstanding for this host.
+
+        @internal
+    */
+    bool SurfaceLeaseReleased(jlong surfaceLeaseId) noexcept;
     void DensityChanged(int densityDpi) noexcept;
     bool Destroy(JNIEnv* environment) noexcept;
 
@@ -77,6 +116,8 @@ private:
     AHostLifecycle m_lifecycle;
     std::thread m_applicationThread;
     bool m_javaReferencesReleased = false;
+    std::mutex m_surfaceLeasesMutex;
+    std::unordered_set<jlong> m_surfaceLeases;
 };
 
 jlong CreateAHost(

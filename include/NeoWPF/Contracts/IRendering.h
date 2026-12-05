@@ -13,6 +13,7 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 
 #include <cstdint>
 #include <NeoWPF/Rendering/RenderSurface.h>
+#include <NeoWPF/Feedback/Result.h>
 
 namespace NeoWPF::Rendering {
 struct CommandList;
@@ -63,16 +64,23 @@ public:
         @param surface
         The rendering surface to release.
 
+        @returns
+        Success only when the exact surface generation has been released.
+
         @internal
     */
-    virtual void DestroySurface(const NeoWPF::Rendering::RenderSurface& surface) noexcept = 0;
+    virtual NeoWPF::Result<void> DestroySurface(
+        const NeoWPF::Rendering::RenderSurface& surface) = 0;
     /*
         @summary
         Releases renderer device resources and any remaining surfaces.
 
+        @returns
+        Success only when all device resources have been released.
+
         @internal
     */
-    virtual void ShutdownDevice() noexcept = 0;
+    virtual NeoWPF::Result<void> ShutdownDevice() = 0;
     /*
         @summary
         Reports whether the rendering device is initialized.

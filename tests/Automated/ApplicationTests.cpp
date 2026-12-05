@@ -5,6 +5,9 @@
 #include <NeoWPF/Diagnostics/PerformanceMetrics.h>
 #include <NeoWPF/Rendering/Renderer.h>
 #include <NeoWPF/UI/Animation/AnimationController.h>
+#include <NeoWPF/UI/Animation/Definitions/DoubleAnimation.h>
+#include <NeoWPF/UI/Animation/Storyboards/Storyboard.h>
+#include <NeoWPF/UI/Core/Element/UIElement.h>
 
 #include <chrono>
 #include <mutex>
@@ -19,6 +22,26 @@ public:
 protected:
     void InitializeOnLoad() override { ++initializeCount; }
     void OnApplicationQuit() override { ++quitCount; }
+};
+
+class ShutdownAnimationApplication final : public NeoWPF::Core::Application {
+public:
+    explicit ShutdownAnimationApplication(bool& callbackInvoked)
+        : m_callbackInvoked(callbackInvoked)
+    {
+    }
+
+protected:
+    void OnApplicationQuit() override
+    {
+        bool* const callbackInvoked = &m_callbackInvoked;
+        NeoWPF::UI::BeginValueAnimation(
+            0.0f, 1.0f, 0.000001f,
+            [callbackInvoked](float) { *callbackInvoked = true; });
+    }
+
+private:
+    bool& m_callbackInvoked;
 };
 
 TEST(ApplicationTests, LifecycleHooksRunOncePerLifecycle)
@@ -57,6 +80,79 @@ TEST(ApplicationTests, ShutdownClearsActiveAnimationCallbacks)
     NeoWPF::UI::Tick();
 
     EXPECT_FALSE(callbackInvoked);
+}
+
+TEST(ApplicationTests, ShutdownClearsAnimationsStartedDuringApplicationQuit)
+{
+    bool callbackInvoked = false;
+    NeoWPF::Core::Application::SetCurrent(
+        std::make_shared<ShutdownAnimationApplication>(callbackInvoked));
+
+    NeoWPF::Core::Application::Initialize();
+    NeoWPF::Core::Application::Shutdown();
+    NeoWPF::Core::Application::Initialize();
+    NeoWPF::UI::Tick();
+
+    EXPECT_FALSE(callbackInvoked);
+
+    NeoWPF::Core::Application::Shutdown();
+    NeoWPF::Core::Application::SetCurrent(nullptr);
+}
+
+TEST(ApplicationTests, DestroyedStoryboardTargetIsNotTicked)
+{
+    NeoWPF::Core::Application::Initialize();
+
+    auto storyboard = std::make_shared<NeoWPF::UI::Animation::Storyboard>();
+    auto animation = std::make_shared<NeoWPF::UI::Animation::DoubleAnimation>();
+    animation->SetFrom(0.0f);
+    animation->SetTo(1.0f);
+    animation->SetDuration(1.0f);
+    storyboard->AddChild(
+        {}, NeoWPF::UI::UIElement::OpacityProperty().GetName(), animation);
+
+    auto target = std::make_shared<NeoWPF::UI::UIElement>();
+    ASSERT_NE(
+        NeoWPF::UI::BeginStoryboard(storyboard, target.get()),
+        NeoWPF::UI::kInvalidAnimationHandle);
+
+    target.reset();
+    NeoWPF::UI::Tick();
+
+    NeoWPF::UI::ResetAnimations();
+    NeoWPF::Core::Application::Shutdown();
+}
+
+TEST(ApplicationTests, AnimationCallbackCanStopAndStartAnimationsDuringTick)
+{
+    NeoWPF::Core::Application::Initialize();
+
+    bool callbackInvoked = false;
+    NeoWPF::UI::AnimationHandle originalHandle =
+        NeoWPF::UI::kInvalidAnimationHandle;
+    NeoWPF::UI::AnimationHandle replacementHandle =
+        NeoWPF::UI::kInvalidAnimationHandle;
+    originalHandle = NeoWPF::UI::BeginValueAnimation(
+        0.0f, 1.0f, 0.000001f,
+        [&](float) {
+            if (callbackInvoked) {
+                return;
+            }
+            callbackInvoked = true;
+            NeoWPF::UI::StopAnimation(originalHandle);
+            replacementHandle = NeoWPF::UI::BeginValueAnimation(
+                0.0f, 1.0f, 1.0f, [](float) {});
+        });
+
+    for (int attempt = 0; attempt < 1000 && !callbackInvoked; ++attempt) {
+        NeoWPF::UI::Tick();
+    }
+
+    EXPECT_TRUE(callbackInvoked);
+    EXPECT_NE(replacementHandle, NeoWPF::UI::kInvalidAnimationHandle);
+
+    NeoWPF::UI::ResetAnimations();
+    NeoWPF::Core::Application::Shutdown();
 }
 
 TEST(ApplicationTests, InitializesSessionWithoutRenderSurface)

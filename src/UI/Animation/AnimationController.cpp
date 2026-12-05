@@ -25,6 +25,7 @@ struct ActiveAnimation {
     AnimationHandle handle = kInvalidAnimationHandle;
     ::NeoWPF::UI::Animation::Clock clock;
     std::vector<::NeoWPF::UI::Animation::AnimationClock> clocks;
+    std::vector<const Visual*> targets;
     std::function<void(float)> valueCallback;
     float valueFrom = 0.0f;
     float valueTo = 0.0f;
@@ -110,6 +111,7 @@ AnimationHandle BeginStoryboard(std::shared_ptr<::NeoWPF::UI::Animation::Storybo
         }
         const auto* property = childTarget->FindDependencyProperty(child.TargetPropertyName);
         if (property && child.Timeline) {
+            animation.targets.push_back(childTarget);
             animation.clocks.emplace_back(childTarget, property, child.Timeline);
         }
     }
@@ -138,13 +140,52 @@ void StopStoryboard(AnimationHandle handle) {
     GetAnimations().erase(it);
 }
 
+void StopAnimationsForTarget(const Visual* target) {
+    if (!target) {
+        return;
+    }
+
+    auto& animations = GetAnimations();
+    for (auto it = animations.begin(); it != animations.end();) {
+        const auto& targets = it->second.targets;
+        if (std::find(targets.begin(), targets.end(), target) != targets.end()) {
+            it = animations.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 void ResetAnimations() {
     GetAnimations().clear();
 }
 
 void Tick() {
     auto& animations = GetAnimations();
-    for (auto& [handle, animation] : animations) {
+    static thread_local bool isTicking = false;
+    if (isTicking) {
+        return;
+    }
+    isTicking = true;
+    struct TickReset final {
+        bool& isTicking;
+        ~TickReset() { isTicking = false; }
+    } reset{isTicking};
+
+    std::vector<AnimationHandle> handles;
+    handles.reserve(animations.size());
+    for (const auto& [handle, animation] : animations) {
+        (void)animation;
+        handles.push_back(handle);
+    }
+
+    for (const auto handle : handles) {
+        const auto found = animations.find(handle);
+        if (found == animations.end()) {
+            continue;
+        }
+
+        ActiveAnimation animation = found->second;
         const float elapsedSeconds = animation.clock.Tick();
         if (animation.valueCallback) {
             animation.callbackElapsed += elapsedSeconds;
@@ -154,13 +195,24 @@ void Tick() {
             const float linearProgress = animation.callbackElapsed / animation.callbackDuration;
             const float smoothProgress = linearProgress * linearProgress * (3.0f - 2.0f * linearProgress);
             animation.valueCallback(animation.valueFrom + (animation.valueTo - animation.valueFrom) * smoothProgress);
+            const auto current = animations.find(handle);
+            if (current != animations.end()) {
+                current->second = std::move(animation);
+            }
             continue;
         }
         for (auto& clock : animation.clocks) {
+            if (animations.find(handle) == animations.end()) {
+                break;
+            }
             if (!clock.IsFinished() && clock.Tick(elapsedSeconds)) {
                 NeoWPF::Diagnostics::LogInfo("[Animation] child completed handle=%llu",
                                              static_cast<unsigned long long>(handle));
             }
+        }
+        const auto current = animations.find(handle);
+        if (current != animations.end()) {
+            current->second = std::move(animation);
         }
     }
 

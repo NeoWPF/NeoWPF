@@ -15,6 +15,7 @@ Include the master umbrella instead via #include <NeoWPF/NeoWPF.h>
 #include <NeoWPF/Rendering/Paint/GradientDesc.h>
 #include <NeoWPF/Rendering/Paint/Paint.h>
 #include <NeoWPF/Rendering/RenderSurface.h>
+#include <NeoWPF/Feedback/Result.h>
 #include <vector>
 #include <cstdint>
 #include <utility>
@@ -391,7 +392,7 @@ bool Renderer_Initialize(const RenderSurface& surface);
 
     @internal
 */
-void Renderer_DestroySurface(const RenderSurface& surface);
+NeoWPF::Result<void> Renderer_DestroySurface(const RenderSurface& surface);
 
 /*
     @summary
@@ -399,7 +400,7 @@ void Renderer_DestroySurface(const RenderSurface& surface);
 
     @internal
 */
-void Renderer_Shutdown();
+NeoWPF::Result<void> Renderer_Shutdown();
 
 /*
     @summary

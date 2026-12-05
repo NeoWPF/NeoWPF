@@ -25,8 +25,8 @@ namespace NeoWPF::Rendering::D3D11 {
     extern ComPtr<ID3D11DepthStencilState> g_depthStencilState;
 
     void InitializeRendererWindowing(HWND hwnd);
-    void ShutdownRendererWindowing();
-    void DestroyRendererWindowing(HWND hwnd) noexcept;
+    bool ShutdownRendererWindowing();
+    bool DestroyRendererWindowing(HWND hwnd) noexcept;
     void ResizeRendererWindowing(HWND hwnd, unsigned int w, unsigned int h);
     bool PresentRendererWindowing(HWND hwnd);
     unsigned int GetRendererWidth(HWND hwnd);
@@ -58,14 +58,16 @@ bool CreateSurface(HWND hwnd)
     return IsInitialized();
 }
 
-void DestroySurface(HWND hwnd) noexcept
+bool DestroySurface(HWND hwnd) noexcept
 {
-    DestroyRendererWindowing(hwnd);
+    return DestroyRendererWindowing(hwnd);
 }
 
-void ShutdownDevice()
+bool ShutdownDevice()
 {
-    ShutdownRendererWindowing();
+    if (!ShutdownRendererWindowing()) {
+        return false;
+    }
     ClearTextures();
     g_context.Reset();
     g_device.Reset();
@@ -83,6 +85,7 @@ void ShutdownDevice()
     g_depthStencilState.Reset();
     g_vertexBuffer.Reset();
     g_constantBuffer.Reset();
+    return true;
 }
 
 bool IsInitialized()

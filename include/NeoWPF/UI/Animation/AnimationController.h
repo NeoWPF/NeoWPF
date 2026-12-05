@@ -20,6 +20,7 @@ namespace NeoWPF::UI {
 
 class UIElement;
 class FrameworkElement;
+class Visual;
 namespace Animation { class Storyboard; }
 
 using AnimationHandle = std::uint64_t;
@@ -32,6 +33,16 @@ AnimationHandle BeginValueAnimation(float fromValue,
 									std::function<void(float)> callback);
 void StopAnimation(AnimationHandle handle);
 void StopStoryboard(AnimationHandle handle);
+/*
+    @summary
+    Removes animations that target a destroyed visual.
+
+    @param target
+    The visual being destroyed.
+
+    @internal
+*/
+void StopAnimationsForTarget(const Visual* target);
 /*
     @summary
     Clears active animation state during application shutdown.

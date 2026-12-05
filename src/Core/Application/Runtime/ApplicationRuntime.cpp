@@ -332,14 +332,78 @@ void BuildWindowCommands(
     s_appState.renderRequestCondition.notify_one();
 }
 
+void CompleteRendererShutdown()
+{
+    auto result = []() -> NeoWPF::Result<void> {
+        try {
+            return NeoWPF::Rendering::Renderer_Shutdown();
+        } catch (const std::exception& exception) {
+            return NeoWPF::Fail<std::string>{
+                std::string("Renderer shutdown threw: ") + exception.what()};
+        } catch (...) {
+            return NeoWPF::Fail<std::string>{
+                "Renderer shutdown threw an unknown exception"};
+        }
+    }();
+
+    std::vector<std::function<void(const NeoWPF::Result<void>&)>> completions;
+    {
+        std::lock_guard<std::mutex> lock(s_appState.windowSessionsMutex);
+        if (result.Success() && !s_appState.failedSurfaceDestroy.empty()) {
+            result = NeoWPF::Fail<std::string>{
+                "Renderer shutdown cannot release surface generations whose retirement failed"};
+        }
+        s_appState.renderShutdownResult = result;
+        s_appState.renderThreadInitialized = false;
+        s_appState.renderThreadShuttingDown = false;
+        completions.swap(s_appState.renderShutdownCompletions);
+    }
+
+    for (auto& completion : completions) {
+        try {
+            completion(result);
+        } catch (const std::exception& exception) {
+            NeoWPF::Diagnostics::Catastrophic(
+                "Surface shutdown completion threw: %s", exception.what());
+        } catch (...) {
+            NeoWPF::Diagnostics::Catastrophic(
+                "Surface shutdown completion threw an unknown exception");
+        }
+    }
+
+    if (result.Fail()) {
+        NeoWPF::Diagnostics::Catastrophic(
+            "Renderer shutdown failed: %s", result.Error().c_str());
+    }
+    s_appState.surfaceDestroyCondition.notify_all();
+}
+
 void StartRenderThread()
 {
     NEO_WPF_STARTUP_ACTION("RenderThread.Start");
     NeoWPF::Diagnostics::Log(NeoWPF::Diagnostics::Category::Application, NeoWPF::Diagnostics::Level::Info, "StartRenderThread");
+    bool unresolvedSurfaceOwnership = false;
+    {
+        std::lock_guard<std::mutex> lock(s_appState.windowSessionsMutex);
+        unresolvedSurfaceOwnership =
+            !s_appState.failedSurfaceDestroy.empty() ||
+            (s_appState.renderShutdownResult &&
+             s_appState.renderShutdownResult->Fail());
+        if (!unresolvedSurfaceOwnership) {
+            s_appState.renderThreadShuttingDown = false;
+            s_appState.renderShutdownResult.reset();
+        }
+    }
+    if (unresolvedSurfaceOwnership) {
+        s_appState.renderThreadInitFailed = true;
+        NeoWPF::Diagnostics::Catastrophic(
+            "Renderer startup rejected because prior surface ownership is unresolved");
+        s_appState.renderInitCondition.notify_one();
+        return;
+    }
     s_appState.running = true;
     s_appState.renderThreadInitialized = false;
     s_appState.renderThreadInitFailed = false;
-    s_appState.renderThreadShuttingDown = false;
     s_appState.renderThread = std::thread([]() {
     NeoWPF::Core::Threading::ThreadAffinity::RegisterRenderThread();
         auto* platform = NeoWPF::Platform::CurrentPlatform();
@@ -363,11 +427,10 @@ void StartRenderThread()
                 }
             }
             if (!surfacesInitialized) {
-                NeoWPF::Rendering::Renderer_Shutdown();
+                CompleteRendererShutdown();
                 {
                     std::lock_guard<std::mutex> lock(s_appState.renderInitMutex);
                     s_appState.renderThreadInitFailed = true;
-                    s_appState.renderThreadInitialized = false;
                 }
                 s_appState.running = false;
                 s_appState.renderInitCondition.notify_one();
@@ -377,12 +440,11 @@ void StartRenderThread()
             s_appState.renderInitCondition.notify_one();
         }
         catch (const std::exception& ex) {
-            NeoWPF::Rendering::Renderer_Shutdown();
+            CompleteRendererShutdown();
             NeoWPF::Diagnostics::Catastrophic("Render thread initialization failed: %s", ex.what());
             {
                 std::lock_guard<std::mutex> lock(s_appState.renderInitMutex);
                 s_appState.renderThreadInitFailed = true;
-                s_appState.renderThreadInitialized = false;
             }
             s_appState.renderInitCondition.notify_one();
             s_appState.running = false;
@@ -390,12 +452,11 @@ void StartRenderThread()
             return;
         }
         catch (...) {
-            NeoWPF::Rendering::Renderer_Shutdown();
+            CompleteRendererShutdown();
             NeoWPF::Diagnostics::Catastrophic("Render thread initialization failed with unknown error");
             {
                 std::lock_guard<std::mutex> lock(s_appState.renderInitMutex);
                 s_appState.renderThreadInitFailed = true;
-                s_appState.renderThreadInitialized = false;
             }
             s_appState.renderInitCondition.notify_one();
             s_appState.running = false;
@@ -427,10 +488,45 @@ void StartRenderThread()
             }
 
             for (const auto& request : destroyRequests) {
-                NeoWPF::Rendering::Renderer_DestroySurface(request->surface);
+                NeoWPF::Result<void> result = NeoWPF::Success<void>{};
+                try {
+                    result = NeoWPF::Rendering::Renderer_DestroySurface(
+                        request->surface);
+                } catch (const std::exception& exception) {
+                    result = NeoWPF::Fail<std::string>{
+                        std::string("Surface renderer destruction threw: ") +
+                        exception.what()};
+                } catch (...) {
+                    result = NeoWPF::Fail<std::string>{
+                        "Surface renderer destruction threw an unknown exception"};
+                }
+                if (result.Fail()) {
+                    NeoWPF::Diagnostics::Catastrophic(
+                        "Surface renderer destruction failed: %s",
+                        result.Error().c_str());
+                }
+                std::vector<
+                    std::function<void(const NeoWPF::Result<void>&)>> completions;
                 {
                     std::lock_guard<std::mutex> lock(s_appState.windowSessionsMutex);
+                    request->result = std::move(result);
                     request->completed = true;
+                    if (request->result->Fail()) {
+                        s_appState.failedSurfaceDestroy.push_back(request);
+                    }
+                    completions.swap(request->completions);
+                }
+                for (auto& completion : completions) {
+                    try {
+                        completion(*request->result);
+                    } catch (const std::exception& exception) {
+                        NeoWPF::Diagnostics::Catastrophic(
+                            "Surface retirement completion threw: %s",
+                            exception.what());
+                    } catch (...) {
+                        NeoWPF::Diagnostics::Catastrophic(
+                            "Surface retirement completion threw an unknown exception");
+                    }
                 }
                 s_appState.surfaceDestroyCondition.notify_all();
             }
@@ -498,19 +594,14 @@ void StartRenderThread()
 
         }
 
-        NeoWPF::Rendering::Renderer_Shutdown();
-        {
-            std::lock_guard<std::mutex> lock(s_appState.windowSessionsMutex);
-            s_appState.renderThreadInitialized = false;
-            s_appState.renderThreadShuttingDown = false;
-        }
-        s_appState.surfaceDestroyCondition.notify_all();
+        CompleteRendererShutdown();
         NeoWPF::Core::Threading::ThreadAffinity::ClearRenderThread();
     });
 }
 
 void ShutdownApp()
 {
+    BeginWindowSurfacesShutdown();
     s_appState.running = false;
     s_appState.renderRequestCondition.notify_all();
     s_appState.applicationSession.Shutdown();
@@ -541,10 +632,19 @@ void ShutdownApp()
     }
     {
         std::lock_guard<std::mutex> lock(s_appState.windowSessionsMutex);
-        s_appState.windowSessions.clear();
-        s_appState.pendingSurfaceDestroy.clear();
-        s_appState.hasCreatedWindow = false;
-        s_appState.renderThreadShuttingDown = false;
+        const bool rendererReleased =
+            !s_appState.renderShutdownResult ||
+            s_appState.renderShutdownResult->Success();
+        if (rendererReleased) {
+            s_appState.windowSessions.clear();
+            s_appState.pendingSurfaceDestroy.clear();
+            s_appState.failedSurfaceDestroy.clear();
+            s_appState.hasCreatedWindow = false;
+        } else {
+            NeoWPF::Diagnostics::Catastrophic(
+                "Retaining application surface ownership after renderer shutdown failure: %s",
+                s_appState.renderShutdownResult->Error().c_str());
+        }
     }
     s_appState.applicationSession.SetContentHost({});
     s_appState.developerWarningOverlayHost.reset();

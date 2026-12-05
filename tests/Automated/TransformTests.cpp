@@ -36,7 +36,7 @@ protected:
 
     static void TearDownTestSuite()
     {
-        NeoWPF::Rendering::Renderer_Shutdown();
+        EXPECT_TRUE(NeoWPF::Rendering::Renderer_Shutdown().Success());
         NeoWPF::Core::Application::Shutdown();
     }
 

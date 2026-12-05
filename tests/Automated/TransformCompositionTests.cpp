@@ -137,7 +137,7 @@ TEST(TransformCompositionTests, TextBlockUsesUnrotatedAbsoluteOriginWhenParentRo
     EXPECT_FLOAT_EQ(quad.pivotX, expectedPivotX);
     EXPECT_FLOAT_EQ(quad.pivotY, expectedPivotY);
 
-    NeoWPF::Rendering::Renderer_Shutdown();
+    ASSERT_TRUE(NeoWPF::Rendering::Renderer_Shutdown().Success());
     NeoWPF::Core::Application::Shutdown();
 }
 #endif
