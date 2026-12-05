@@ -2,8 +2,6 @@ package com.asterin.neowpf.android
 
 import android.content.Context
 import android.graphics.SurfaceTexture
-import android.os.Handler
-import android.os.HandlerThread
 import android.util.AttributeSet
 import android.util.Log
 import android.view.Surface
@@ -23,8 +21,6 @@ class NeoWPFTextureView @JvmOverloads constructor(
         val surface: Surface,
     )
 
-    private val nativeThread = HandlerThread("NeoWPFNative").apply { start() }
-    private val nativeHandler = Handler(nativeThread.looper)
     private val leases = IdentityHashMap<SurfaceTexture, SurfaceLease>()
     private var isClosing = false
     private var closeCallback: (() -> Unit)? = null
@@ -155,15 +151,7 @@ class NeoWPFTextureView @JvmOverloads constructor(
 
         val callback = closeCallback ?: return
         closeCallback = null
-        check(nativeHandler.post {
-            try {
-                callback()
-            } finally {
-                nativeThread.quitSafely()
-            }
-        }) {
-            "Failed to schedule native host destruction"
-        }
+        callback()
     }
 
     companion object {

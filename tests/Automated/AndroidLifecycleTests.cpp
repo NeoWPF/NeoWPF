@@ -21,63 +21,82 @@ TEST(AndroidHostLifecycleTests, CompletesApplicationOnlyOnce)
         AHostLifecycle::State::ApplicationCompleted);
 }
 
-TEST(AndroidHostLifecycleTests, DestroyDrainsCallbacksAndRejectsNewCallbacks)
+TEST(AndroidHostLifecycleTests, DestroyClosesAdmissionWithoutWaiting)
 {
     AHostLifecycle lifecycle;
     ASSERT_TRUE(lifecycle.BeginCallback());
 
-    std::promise<bool> destroyResultPromise;
-    auto destroyResult = destroyResultPromise.get_future();
-    std::thread destroyThread([&lifecycle, &destroyResultPromise] {
-        lifecycle.BeginDestroy();
-        destroyResultPromise.set_value(true);
-    });
-
-    const auto stateDeadline =
-        std::chrono::steady_clock::now() + std::chrono::seconds(1);
-    while (lifecycle.GetState() != AHostLifecycle::State::Destroying &&
-           std::chrono::steady_clock::now() < stateDeadline) {
-        std::this_thread::yield();
-    }
-
+    lifecycle.BeginDestroy();
     ASSERT_EQ(lifecycle.GetState(), AHostLifecycle::State::Destroying);
     EXPECT_FALSE(lifecycle.BeginCallback());
     EXPECT_FALSE(lifecycle.CompleteApplication());
+    EXPECT_FALSE(lifecycle.IsCallbackDrainComplete());
 
     lifecycle.EndCallback();
-    ASSERT_EQ(
-        destroyResult.wait_for(std::chrono::seconds(1)),
-        std::future_status::ready);
-    EXPECT_TRUE(destroyResult.get());
-    destroyThread.join();
+    EXPECT_TRUE(lifecycle.IsCallbackDrainComplete());
+    EXPECT_EQ(lifecycle.GetState(), AHostLifecycle::State::Destroying);
 }
 
-TEST(AndroidHostLifecycleTests, ApplicationWaitsUntilTheThreadFinishes)
+TEST(AndroidHostLifecycleTests, ReaperWaitNotificationDoesNotBlockRetirementRequest)
 {
     AHostLifecycle lifecycle;
-    std::promise<void> waitStartedPromise;
-    auto waitStarted = waitStartedPromise.get_future();
-    std::promise<void> waitFinishedPromise;
-    auto waitFinished = waitFinishedPromise.get_future();
-    std::thread waitThread([&lifecycle, &waitStartedPromise, &waitFinishedPromise] {
-        waitStartedPromise.set_value();
-        lifecycle.WaitForApp();
-        waitFinishedPromise.set_value();
+    std::promise<void> waitStarted;
+    std::promise<void> waitFinished;
+    auto waitStartedFuture = waitStarted.get_future();
+    auto waitFinishedFuture = waitFinished.get_future();
+    std::thread waitThread([&lifecycle, &waitStarted, &waitFinished] {
+        waitStarted.set_value();
+        lifecycle.WaitForThreadFinished();
+        waitFinished.set_value();
     });
 
-    waitStarted.wait();
-    EXPECT_EQ(
-        waitFinished.wait_for(std::chrono::milliseconds(1)),
-        std::future_status::timeout);
-    EXPECT_TRUE(lifecycle.CompleteApplication());
-    EXPECT_EQ(
-        waitFinished.wait_for(std::chrono::milliseconds(1)),
-        std::future_status::timeout);
+    waitStartedFuture.wait();
+    lifecycle.BeginDestroy();
+    EXPECT_EQ(lifecycle.GetState(), AHostLifecycle::State::Destroying);
+    EXPECT_FALSE(lifecycle.CompleteApplication());
     lifecycle.MarkThreadFinished();
-    ASSERT_EQ(
-        waitFinished.wait_for(std::chrono::seconds(1)),
-        std::future_status::ready);
+    waitFinishedFuture.wait();
     waitThread.join();
+}
+
+TEST(AndroidHostLifecycleTests, RetirementWaitsForThreadAndCallbackDrain)
+{
+    AHostLifecycle lifecycle;
+    ASSERT_TRUE(lifecycle.BeginCallback());
+
+    std::promise<void> waitStarted;
+    std::promise<void> waitFinished;
+    auto waitStartedFuture = waitStarted.get_future();
+    auto waitFinishedFuture = waitFinished.get_future();
+    std::thread waitThread([&lifecycle, &waitStarted, &waitFinished] {
+        waitStarted.set_value();
+        lifecycle.WaitForRetirement();
+        waitFinished.set_value();
+    });
+
+    waitStartedFuture.wait();
+    lifecycle.BeginDestroy();
+    lifecycle.MarkThreadFinished();
+    lifecycle.MarkRetirementPumpRequested();
+    EXPECT_EQ(
+        waitFinishedFuture.wait_for(std::chrono::milliseconds(1)),
+        std::future_status::timeout);
+
+    lifecycle.EndCallback();
+    waitFinishedFuture.wait();
+    waitThread.join();
+    EXPECT_EQ(lifecycle.GetState(), AHostLifecycle::State::Destroyed);
+}
+
+TEST(AndroidHostLifecycleTests, FailedRetirementRequestRestoresAdmission)
+{
+    AHostLifecycle lifecycle;
+
+    lifecycle.BeginDestroy();
+    lifecycle.CancelDestroy();
+
+    EXPECT_EQ(lifecycle.GetState(), AHostLifecycle::State::Active);
+    EXPECT_TRUE(lifecycle.BeginCallback());
 }
 
 TEST(AndroidHostLifecycleTests, MarksDestroyedOnlyAfterShutdownAndCallbackDrain)

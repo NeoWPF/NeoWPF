@@ -62,9 +62,7 @@ class NeoWPFActivity : ComponentActivity() {
                 NativeBridge.nativeDestroy(handle)
             }
         } else if (handle != 0L) {
-            Thread {
-                NativeBridge.nativeDestroy(handle)
-            }.start()
+            NativeBridge.nativeDestroy(handle)
         }
         super.onDestroy()
     }

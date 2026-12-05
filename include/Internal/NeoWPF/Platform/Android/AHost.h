@@ -88,6 +88,13 @@ public:
     bool SurfaceLeaseReleased(jlong surfaceLeaseId) noexcept;
     void DensityChanged(int densityDpi) noexcept;
     bool Destroy(JNIEnv* environment) noexcept;
+    /*
+        @summary
+        Reaps the application thread and finalizes host retirement.
+
+        @internal
+    */
+    void ReapApplication() noexcept;
 
     jlong Handle() const noexcept;
     AHostLifecycle& Lifecycle() noexcept;
@@ -133,5 +140,16 @@ std::shared_ptr<AHost> FindAHost(jlong handle) noexcept;
 bool DestroyAHost(
     jlong handle,
     JNIEnv* environment) noexcept;
+
+/*
+    @summary
+    Finishes host retirement in the process registry.
+
+    @param handle
+    Host handle being finalized.
+
+    @internal
+*/
+void FinalizeAHost(jlong handle) noexcept;
 
 }

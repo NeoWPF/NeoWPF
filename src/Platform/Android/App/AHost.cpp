@@ -2,6 +2,7 @@
 
 #include <NeoWPF/Core/Application/Application.h>
 #include <NeoWPF/Core/Application/Startup/EntryRunner.h>
+#include <NeoWPF/Core/Threading/BackgroundExecutor.h>
 #include <NeoWPF/Diagnostics/Logger.h>
 #include <NeoWPF/Platform/Android/AEnvironment.h>
 #include <NeoWPF/Platform/Android/APlatform.h>
@@ -10,8 +11,10 @@
 #include <android/native_window_jni.h>
 
 #include <exception>
+#include <chrono>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <utility>
 
 namespace NeoWPF::Platform::Android {
@@ -19,6 +22,7 @@ namespace {
 
 struct HostRegistry final {
     std::mutex mutex;
+    NeoWPF::Core::Threading::BackgroundExecutor reaper{1};
     std::shared_ptr<AHost> active;
     std::shared_ptr<AHost> quarantined;
     jlong nextHandle = 1;
@@ -217,31 +221,45 @@ bool AHost::Destroy(JNIEnv* environment) noexcept
     }
 
     m_lifecycle.BeginDestroy();
+    return true;
+}
 
-    if (auto* const platform = CurrentAndroidPlatform()) {
-        platform->Windowing().RequestQuit(0);
-    }
-
-    m_lifecycle.WaitForApp();
+void AHost::ReapApplication() noexcept
+{
+    m_lifecycle.WaitForRetirement();
 
     if (m_applicationThread.joinable()) {
-        try {
-            m_applicationThread.join();
-        } catch (const std::exception& exception) {
-            NeoWPF::Diagnostics::Catastrophic(
-                "Android application thread join failed: %s", exception.what());
-            return false;
-        } catch (...) {
-            NeoWPF::Diagnostics::Catastrophic(
-                "Android application thread join failed");
-            return false;
+        for (;;) {
+            try {
+                m_applicationThread.join();
+                break;
+            } catch (const std::exception& exception) {
+                NeoWPF::Diagnostics::Catastrophic(
+                    "Android application thread join retry: %s", exception.what());
+            } catch (...) {
+                NeoWPF::Diagnostics::Catastrophic(
+                    "Android application thread join retry");
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
     }
 
     NeoWPF::Platform::RegisterPlatform(nullptr);
+
+    for (;;) {
+        AEnvironment attachedEnvironment(m_javaVm);
+        JNIEnv* const environment = attachedEnvironment.Get();
+        if (!environment) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+
+        ReleaseJavaReferences(environment);
+        break;
+    }
+
     m_lifecycle.MarkDestroyed();
-    ReleaseJavaReferences(environment);
-    return true;
+    FinalizeAHost(m_handle);
 }
 
 jlong AHost::Handle() const noexcept
@@ -418,19 +436,35 @@ bool DestroyAHost(
     }
 
     const bool destroyed = host->Destroy(environment);
-    {
+    if (destroyed) {
+        if (!registry.reaper.Post([host] {
+                host->ReapApplication();
+            })) {
+            std::lock_guard<std::mutex> lock(registry.mutex);
+            registry.destroyInProgress = false;
+            host->Lifecycle().CancelDestroy();
+            return false;
+        }
+
+        if (auto* const platform = CurrentAndroidPlatform()) {
+            platform->Windowing().RequestQuit(0);
+        }
+        host->Lifecycle().MarkRetirementPumpRequested();
+    } else {
         std::lock_guard<std::mutex> lock(registry.mutex);
         registry.destroyInProgress = false;
-        if (registry.active == host) {
-            if (destroyed) {
-                registry.active.reset();
-            } else {
-                registry.quarantined = std::move(registry.active);
-                registry.poisoned = true;
-            }
-        }
     }
     return destroyed;
+}
+
+void FinalizeAHost(jlong handle) noexcept
+{
+    auto& registry = Hosts();
+    std::lock_guard<std::mutex> lock(registry.mutex);
+    if (registry.active && registry.active->Handle() == handle) {
+        registry.active.reset();
+    }
+    registry.destroyInProgress = false;
 }
 
 }
